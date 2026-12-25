@@ -4,7 +4,7 @@
 // нажатия «Обновить» или после полного закрытия приложения.
 // Тренировки хранятся отдельно (см. js/db.js), здесь их никто не трогает.
 
-const VERSION = 'd40814e44e'; // номер ставит tools/release.sh
+const VERSION = 'b3b8e0d7b0'; // номер ставит tools/release.sh
 const PREFIX = 'podhod-';
 const CACHE = PREFIX + VERSION;
 const FILES = [
