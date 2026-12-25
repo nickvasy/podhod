@@ -26,6 +26,9 @@ const text = B.buildBackup(sample(), 1000);
 const read = B.readBackup(text);
 ok('полный круг', B.buildBackup({ ...read.data, meta: { lastGymId: read.data.meta[0].value } }, 1000) === text);
 ok('дата копии', read.exportedAt === 1000);
+const named = B.readBackup(B.buildBackup({ ...read.data, meta: { name: ' Аня ' } }, 1000)).data.meta;
+ok('имя сохраняется в копии', named.length === 1 && named[0].value === 'Аня');
+ok('странное имя пропускаем', B.readBackup(B.buildBackup({ ...read.data, meta: { name: { a: 1 } } }, 1000)).data.meta.length === 0);
 ok('пустые данные', B.readBackup(B.buildBackup({ gyms: [], days: [], exercises: [], workouts: [], meta: {} }, 1)).data.workouts.length === 0);
 
 // Любой испорченный файл отклоняется понятной ошибкой

@@ -11,7 +11,7 @@ const DAY = 24 * 60 * 60 * 1000;
 export function buildBackup({ gyms, days, exercises, workouts, meta }, now) {
   const data = {
     gyms, days, exercises, workouts,
-    meta: meta.lastGymId ? [{ key: 'lastGymId', value: meta.lastGymId }] : [],
+    meta: ['lastGymId', 'name'].filter((key) => meta[key]).map((key) => ({ key, value: meta[key] })),
   };
   return JSON.stringify({ app: APP, version: BACKUP_VERSION, exportedAt: now, data }, null, 1);
 }
@@ -105,11 +105,16 @@ export function readBackup(text) {
   });
   if (workouts.some((w) => w.items.some((i) => !i.sets.length))) throw damaged('тренировки');
 
-  const lastGym = Array.isArray(raw.meta) ? raw.meta.find((m) => m?.key === 'lastGymId')?.value : null;
+  const setting = (key) => (Array.isArray(raw.meta) ? raw.meta.find((m) => m?.key === key)?.value : null);
+  const lastGym = setting('lastGymId');
+  const name = setting('name');
   const exportedAt = number(file.exportedAt, 'дата');
   return {
     exportedAt,
-    data: { gyms, days, exercises, workouts, meta: gyms.some((g) => g.id === lastGym) ? [{ key: 'lastGymId', value: lastGym }] : [] },
+    data: { gyms, days, exercises, workouts, meta: [
+      ...(gyms.some((g) => g.id === lastGym) ? [{ key: 'lastGymId', value: lastGym }] : []),
+      ...(typeof name === 'string' && name.trim() ? [{ key: 'name', value: name.trim().slice(0, 40) }] : []),
+    ] },
   };
 }
 

@@ -2,7 +2,8 @@
 import * as db from './db.js';
 import * as L from './logic.js';
 import * as B from './backup.js';
-import { icon, chalk } from './icons.js';
+import { icon, chalk, plate } from './icons.js';
+import * as M from './motion.js';
 import { bodyMap } from './body.js';
 import { chart, layout, nearest, moveCursor } from './chart.js';
 
@@ -25,6 +26,7 @@ const state = {
   sheet: null,         // открытое окно снизу
   worker: null,        // служба офлайн-работы; в ней же ждёт скачанная новая версия
   updateLater: false,  // «Позже» до следующего запуска
+  shownNotice: '',     // какое сообщение сейчас на главном экране
   switchedAt: 0,       // когда в панели появилось другое упражнение
 };
 
@@ -85,7 +87,11 @@ function upsert(store, record) {
 
 // ---------- Отрисовка ----------
 
-function render() {
+/** after: анимация того, что только что изменилось. */
+function render(after) {
+  const before = M.snapshot(screen);
+  const item = screen.querySelector('.panel')?.dataset.item;
+  const hadKeys = !!screen.querySelector('.keys');
   const scroll = screen.querySelector('.scroll')?.scrollTop ?? 0;
   const focus = document.activeElement?.dataset?.key;
   const view = screen.dataset.view;
@@ -93,12 +99,70 @@ function render() {
   const next = workout ? 'workout' : state.tab === 'history' ? `history-${state.part}` : state.tab;
   screen.innerHTML = workout ? workoutScreen(workout) : { train: startScreen, history: historyScreen, program: programScreen }[state.tab]();
   screen.dataset.view = next;
+  document.body.dataset.light = workout ? 'workout' : state.tab;
   if (view === next) {
     const area = screen.querySelector('.scroll');
     if (area) area.scrollTop = scroll;
     if (focus) screen.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   }
+  M.glide(screen, before);
+  if (view !== next) {
+    enter(next, view);
+    if (view) M.animate(screen.querySelector('.tabs [aria-current] .icon'), [{ transform: 'scale(0.7)' }, { transform: 'none' }], M.LIVELY);
+  }
+  else {
+    const panel = screen.querySelector('.panel');
+    if (panel && panel.dataset.item !== item) M.reveal(panel.querySelectorAll('.panel-head > div, .tip, .stepper .value'), { x: 24, y: 0, stagger: 40 });
+    if (!hadKeys) M.reveal(screen.querySelectorAll('.fields, .keys'), { y: 24, stagger: 40 });
+    else if (!screen.querySelector('.keys')) M.reveal(screen.querySelectorAll('.stepper'), { y: -16, stagger: 40 });
+  }
+  after?.();
 }
+
+// ---------- Появление экранов ----------
+
+const ORDER = ['train', 'history-week', 'history-workouts', 'history-progress', 'program'];
+const all = (selector, root = screen) => root.querySelectorAll(selector);
+
+function enter(next, view) {
+  if (next === 'train') return enterHome(!view);
+  if (next === 'workout') {
+    M.reveal(all('.top > *'), { y: 16 });
+    M.reveal(all('.rows > li'), { y: 20, delay: 60 });
+    M.animate(screen.querySelector('.panel'), [{ transform: 'translateY(70%)', opacity: 0 }, { transform: 'none', opacity: 1 }], M.spring(0.5, 0.14), 40);
+    return;
+  }
+  // Новый раздел приезжает с той стороны, где стоит его кнопка.
+  const x = ORDER.indexOf(next) > ORDER.indexOf(view) ? 32 : -32;
+  M.reveal(all('.top > *'), { x, y: 0 });
+  M.reveal(all('.scroll .rows > li, .scroll > .note, .scroll .section, .scroll .inset, .week-nav, .body-map, .levels > li'), { x, y: 0, delay: 40 });
+  if (next === 'history-week') fillMuscles();
+}
+
+function enterHome(first) {
+  const late = first ? 1 : 0;  // при запуске всё чуть неспешнее, при возврате сразу к делу
+  const disc = screen.querySelector('.disc');
+  M.animate(screen.querySelector('.plate'), [{ opacity: 0, transform: `translate(${first ? 220 : 80}px, 0) scale(${first ? 0.85 : 0.95})` }, { opacity: 1, transform: 'none' }], M.HEAVY, late * 80);
+  M.animate(disc, [{ transform: `rotate(${first ? 220 : 80}deg)` }, { transform: 'none' }], M.HEAVY, late * 80);
+  M.reveal(all('.hello .date'), { delay: late * 260 });
+  M.words(screen.querySelector('.hello h1'), { delay: 40 + late * 300 });
+  M.reveal(all('.hello .today, .hello .quiet, .reminder'), { delay: 140 + late * 420, stagger: 70 });
+  M.reveal(all('.dock .choice, .dock > button'), { y: 24, delay: 100 + late * 520, stagger: 60 });
+  if (first) M.reveal(all('.tabs button'), { y: 12, delay: 700, stagger: 40 });
+}
+
+/** Мышцы загораются по очереди, обе половины тела вместе. */
+function fillMuscles() {
+  for (const half of all('.body-map g')) {
+    [...half.querySelectorAll('.level-1, .level-2')].forEach((path, i) =>
+      M.animate(path, [{ opacity: 0 }, { opacity: 1 }], M.spring(0.5), 160 + i * 28));
+  }
+}
+
+const drawChart = () => {
+  M.draw(sheet.querySelector('.chart .line'), 160, M.spring(0.8));
+  [...all('.chart .dot', sheet)].forEach((dot, i, dots) => M.animate(dot, [{ opacity: 0 }, { opacity: 1 }], M.QUICK, 180 + (i / dots.length) * 420));
+};
 
 const tabs = () => `
   <nav class="tabs">
@@ -109,41 +173,54 @@ const tabs = () => `
 
 const segmented = (label, items, selected, action) => `
   <div class="segmented" role="group" aria-label="${label}">
-    ${items.map((i) => `<button data-do="${action}" data-id="${esc(i.id)}" data-key="${action}-${esc(i.id)}" aria-pressed="${i.id === selected}">${esc(i.name)}</button>`).join('')}
+    ${items.map((i) => `<button data-do="${action}" data-id="${esc(i.id)}" data-key="${action}-${esc(i.id)}" aria-pressed="${i.id === selected}">${i.id === selected ? `<i class="pill" data-move="${action}"></i>` : ''}${esc(i.name)}</button>`).join('')}
   </div>`;
 
-// Экран перед тренировкой
+// Главный экран: приветствие, что сегодня, и только потом кнопки.
+const chosenDay = () => state.days.find((d) => d.id === state.dayId) ?? L.nextDay(days(), state.workouts);
+const exercisesOf = (day) => (day ? day.exerciseIds.map(exercise).filter(Boolean) : []);
+
 function startScreen() {
-  const day = state.days.find((d) => d.id === state.dayId) ?? L.nextDay(days(), state.workouts);
-  const list = day ? day.exerciseIds.map(exercise).filter(Boolean) : [];
-  if (!list.length) {
-    return `
-      <header class="top"><p>${longDate(Date.now())}</p><h1>${day ? esc(day.name) : 'Тренировка'}</h1></header>
-      ${notice()}
-      <div class="scroll empty">
-        <p>${day ? 'В этом дне пока нет упражнений' : 'Сначала составь программу: дни и упражнения'}</p>
-        <button class="secondary" data-do="tab" data-tab="program">Открыть программу</button>
-        ${state.days.length ? '' : '<button class="secondary" data-do="load-backup">Загрузить копию</button>'}
-      </div>
-      ${state.days.length > 1 ? `<div class="dock">${segmented('День', days(), day.id, 'pick-day')}</div>` : ''}
-      ${tabs()}`;
-  }
+  const day = chosenDay();
+  const list = exercisesOf(day);
+  const name = state.meta.name;
+  const exercises = count(list.length, 'упражнение', 'упражнения', 'упражнений');
+  state.shownNotice = notice();
   return `
-    <header class="top"><p>${longDate(Date.now())}</p><h1>${esc(day.name)}</h1></header>
-    ${notice()}
-    <ul class="scroll rows preview">
-      ${list.map((ex) => {
-        const prev = previous(ex, state.gymId);
-        return `<li class="row"><span class="name">${esc(ex.name)}</span>
-          <span class="result">${prev?.otherGym ? `<small>${esc(gymName(prev.gymId) || 'другой зал')}</small>` : ''}${prev ? L.formatSets(prev.sets) : 'первый раз'}</span></li>`;
-      }).join('')}
-    </ul>
+    <div class="home">
+      ${plate}
+      <div class="hello">
+        <p class="date">${longDate(Date.now())}</p>
+        <h1>${(name ? `Привет, ${name}` : 'Привет').split(/\s+/).map((w) => `<span>${esc(w)}</span>`).join(' ')}</h1>
+        <p class="today">${todayText(day, list)}</p>
+        ${name ? '' : '<button class="quiet" data-do="edit-name" data-store="me">Как тебя зовут?</button>'}
+      </div>
+      ${state.shownNotice}
+    </div>
     <div class="dock">
-      ${gyms().length > 1 ? segmented('Зал', gyms(), state.gymId, 'pick-gym') : ''}
-      ${state.days.length > 1 ? segmented('День', days(), day.id, 'pick-day') : ''}
-      <button class="primary" data-do="start" data-id="${esc(day.id)}">Начать ${esc(day.name)}</button>
+      ${day ? `<div class="${gyms().length > 1 ? 'pair' : ''}">
+        ${choice('show-plan', day.name, exercises)}
+        ${gyms().length > 1 ? choice('show-gyms', gymName(state.gymId), 'Зал') : ''}</div>` : ''}
+      ${list.length ? `<button class="primary" data-do="start" data-id="${esc(day.id)}">Начать тренировку</button>`
+        : '<button class="secondary" data-do="tab" data-tab="program">Открыть программу</button>'}
+      ${state.days.length ? '' : '<button class="secondary" data-do="load-backup">Загрузить копию</button>'}
     </div>
     ${tabs()}`;
+}
+
+const choice = (action, title, text) => `
+  <button class="choice" data-do="${action}" data-key="${action}"><span><b>${esc(title)}</b><small>${text}</small></span>${icon('right')}</button>`;
+
+function todayText(day, list) {
+  if (!day) return 'Сначала составь программу: дни и упражнения';
+  const name = `<b>${esc(day.name)}</b>`;
+  if (!list.length) return `В дне ${name} пока нет упражнений`;
+  const last = state.workouts.filter((w) => w.finishedAt).sort((a, b) => b.startedAt - a.startedAt)[0];
+  if (!last) return `Первая тренировка. Начнём с ${name}`;
+  const ago = L.daysAgo(last.startedAt, Date.now());
+  if (ago <= 0) return `Сегодня уже есть <b>${esc(last.dayName)}</b>. Дальше ${name}`;
+  const when = ['', 'вчера', 'позавчера'][ago] ?? `${count(ago, 'день', 'дня', 'дней')} назад`;
+  return `Сегодня ${name}. Прошлая тренировка была ${when}`;
 }
 
 // Одно сообщение перед тренировкой, самое важное. Во время тренировки не показывается.
@@ -197,7 +274,7 @@ function workoutScreen(w) {
       ${w.items.map((item, i) => workoutRow(w, item, i)).join('')}
       <li><button class="add" data-do="pick" data-purpose="add-today">${icon('plus')}Добавить на сегодня</button></li>
     </ul>
-    <section class="panel" aria-label="Запись подхода">${panel(w)}</section>`;
+    <section class="panel" data-item="${w.current}-${w.currentSet}" aria-label="Запись подхода">${panel(w)}</section>`;
 }
 
 function workoutRow(w, item, index) {
@@ -208,7 +285,7 @@ function workoutRow(w, item, index) {
   const done = L.isItemDone(item);
   const before = prev && !prev.otherGym ? L.formatSets(prev.sets) : '';
   return `<li><button class="row ${done ? 'done' : ''}" data-do="open-item" data-index="${index}" data-key="item-${index}" ${w.current === index ? 'aria-current="true"' : ''}>
-    <span class="mark">${done ? icon('check') : ''}</span>
+    ${w.current === index ? '<i class="here" data-move="here"></i>' : ''}<span class="mark">${done ? icon('check') : ''}</span>
     <span class="name">${esc(ex.name)}</span>
     <span class="result">${sets.length
       ? `<b ${better ? 'class="better"' : ''}>${L.formatSets(sets)}${better ? chalk + '<span class="hidden">, лучше прошлого раза</span>' : ''}</b>${before ? `<small>было ${before}</small>` : ''}`
@@ -303,7 +380,11 @@ function keypad(set, ex) {
 function refreshNumbers() {
   const { set, ex } = selection(activeWorkout());
   for (const el of screen.querySelectorAll('[data-show]')) {
-    el.textContent = el.dataset.show === 'weight' ? weightText(set, ex) : (set.reps ?? '—');
+    const text = String(el.dataset.show === 'weight' ? weightText(set, ex) : (set.reps ?? '—'));
+    if (text === el.textContent) continue;
+    const up = (L.parseNumber(text) ?? 0) >= (L.parseNumber(el.textContent) ?? 0);
+    el.textContent = text;
+    if (!state.keypad) M.roll(el, up ? 1 : -1);
   }
   const button = screen.querySelector('[data-do="complete"]');
   if (button) button.disabled = !L.canComplete(set, ex);
@@ -321,7 +402,7 @@ function programScreen() {
       ${day ? `
         <ul class="rows">
           ${list.map((ex, i) => state.ordering
-            ? `<li class="row"><span class="name">${esc(ex.name)}</span>
+            ? `<li class="row" data-move="order-${esc(ex.id)}"><span class="name">${esc(ex.name)}</span>
                 <button class="square" data-do="move" data-index="${i}" data-dir="-1" data-key="up-${i}" aria-label="Выше: ${esc(ex.name)}" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button>
                 <button class="square" data-do="move" data-index="${i}" data-dir="1" data-key="down-${i}" aria-label="Ниже: ${esc(ex.name)}" ${i === list.length - 1 ? 'disabled' : ''}>${icon('down')}</button></li>`
             : `<li><button class="row" data-do="edit-exercise" data-id="${esc(ex.id)}">
@@ -338,6 +419,10 @@ function programScreen() {
       <ul class="rows">
         ${gyms().map((g) => `<li><button class="row" data-do="edit-name" data-store="gyms" data-id="${esc(g.id)}"><span class="name">${esc(g.name)}</span>${icon('right')}</button></li>`).join('')}
         <li><button class="add" data-do="edit-name" data-store="gyms">${icon('plus')}Добавить зал</button></li>
+      </ul>
+      <h2 class="section">О тебе</h2>
+      <ul class="rows">
+        <li><button class="row" data-do="edit-name" data-store="me"><span class="name">Имя<small>Для приветствия, хранится только на телефоне</small></span><span class="result">${esc(state.meta.name ?? '')}</span>${icon('right')}</button></li>
       </ul>
       <h2 class="section">Копия данных</h2>
       <ul class="rows">
@@ -412,15 +497,21 @@ function progressPart(finished) {
 function openSheet(data) {
   state.sheet = data;
   renderSheet();
-  if (!sheet.open) {
+  const fresh = !sheet.open;
+  if (fresh) {
     sheet.showModal();
     sheet.focus({ preventScroll: true });  // иначе Safari обводит рамкой крестик
+    M.sheetIn(sheet);
   }
   sheet.scrollTop = 0;
+  M.reveal(all('.sheet-head > div, .stack > *, .rows > li', sheet), { y: 16, x: 0, delay: fresh ? 60 : 0, stagger: 24, limit: 12 });
+  if (data.kind === 'progress') drawChart();
+  all('.chalk', sheet).forEach((line, i) => M.draw(line, 320 + i * 60));
 }
 
 function closeSheet() {
   state.sheet = null;
+  M.sheetOut(sheet);
   if (sheet.open) sheet.close();
 }
 
@@ -432,11 +523,29 @@ function renderSheet() {
   const s = state.sheet;
   if (!s) return;
   const focus = sheet.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  const before = M.snapshot(sheet);
   sheet.className = s.kind;
-  sheet.innerHTML = { menu: menuSheet, confirm: confirmSheet, finish: finishSheet, picker: pickerSheet, message: messageSheet, load: loadSheet, workout: workoutSheet, progress: progressSheet, name: nameSheet, exercise: exerciseSheet }[s.kind](s);
+  sheet.innerHTML = { menu: menuSheet, confirm: confirmSheet, finish: finishSheet, picker: pickerSheet, message: messageSheet, load: loadSheet, workout: workoutSheet, progress: progressSheet, plan: planSheet, gyms: gymsSheet, name: nameSheet, exercise: exerciseSheet }[s.kind](s);
   if (s.kind === 'progress') showPicked();
+  if (before.size) M.glide(sheet, before);
   if (focus) sheet.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
 }
+
+function planSheet() {
+  const day = chosenDay();
+  const list = exercisesOf(day);
+  return `${sheetHead(esc(day.name), count(list.length, 'упражнение', 'упражнения', 'упражнений'))}
+    ${state.days.length > 1 ? `<div class="inset">${segmented('День', days(), day.id, 'pick-day')}</div>` : ''}
+    <ul class="rows preview">${list.map((ex) => {
+      const prev = previous(ex, state.gymId);
+      return `<li class="row"><span class="name">${esc(ex.name)}</span>
+        <span class="result">${prev?.otherGym ? `<small>${esc(gymName(prev.gymId) || 'другой зал')}</small>` : ''}${prev ? L.formatSets(prev.sets) : 'первый раз'}</span></li>`;
+    }).join('')}</ul>`;
+}
+
+const gymsSheet = () => `${sheetHead('Где тренируешься')}
+  <ul class="rows">${gyms().map((g) => `
+    <li><button class="row" data-do="pick-gym" data-id="${esc(g.id)}" aria-pressed="${g.id === state.gymId}"><span class="name">${esc(g.name)}</span>${g.id === state.gymId ? icon('check') : ''}</button></li>`).join('')}</ul>`;
 
 function menuSheet() {
   const { item, ex } = selection(activeWorkout());
@@ -539,6 +648,13 @@ function pickerSheet(s) {
 }
 
 function nameSheet(s) {
+  if (s.store === 'me') {
+    return `${sheetHead('Как тебя зовут', 'Имя хранится только на телефоне')}
+      <form class="stack" data-form="name">
+        <label class="field"><span>Имя</span><input name="name" value="${esc(s.value)}" autocomplete="given-name" autocapitalize="words" maxlength="40"></label>
+        <button class="primary">Сохранить</button>
+      </form>`;
+  }
   const what = s.store === 'days' ? 'день' : 'зал';
   return `${sheetHead(s.id ? `Изменить ${what}` : `Новый ${what}`)}
     <form class="stack" data-form="name">
@@ -593,12 +709,12 @@ const mapValues = (object, fn) => Object.fromEntries(Object.entries(object).map(
 // ---------- Действия ----------
 
 /** Меняет текущую тренировку и сразу сохраняет её. */
-function changeWorkout(change, { redraw = true } = {}) {
+function changeWorkout(change, { redraw = true, after } = {}) {
   const w = activeWorkout();
   if (!w) return;
   change(w);
   persist('workouts', w);
-  if (redraw) render(); else refreshNumbers();
+  if (redraw) render(after); else refreshNumbers();
 }
 
 function setField(set, ex, field, value) {
@@ -646,15 +762,29 @@ function selectGym(id) {
 const actions = {
   tab: (el) => { state.tab = el.dataset.tab; state.weekShift = 0; state.ordering = false; render(); },
   'history-part': (el) => { state.part = el.dataset.id; render(); },
-  week: (el) => { state.weekShift = Math.min(0, state.weekShift + Number(el.dataset.dir)); render(); },
+  week: (el) => {
+    const direction = Number(el.dataset.dir);
+    state.weekShift = Math.min(0, state.weekShift + direction);
+    render(() => {
+      M.reveal(all('.top h1, .week-nav p, .body-map figure, .levels > li'), { x: direction * 32, y: 0, stagger: 24 });
+      fillMuscles();
+    });
+  },
   'open-workout': (el) => openSheet({ kind: 'workout', id: el.dataset.id }),
   'open-progress': (el) => {
     const { id, gym } = el.dataset;
     openSheet({ kind: 'progress', id, gymId: gym === undefined ? L.gymsWithRecords(state.workouts, exercise(id))[0] : gym || null });
   },
-  'progress-gym': (el) => { Object.assign(state.sheet, { gymId: el.dataset.id || null, picked: undefined }); renderSheet(); },
-  'pick-gym': (el) => { selectGym(el.dataset.id); render(); },
-  'pick-day': (el) => { state.dayId = el.dataset.id; render(); },
+  'progress-gym': (el) => { Object.assign(state.sheet, { gymId: el.dataset.id || null, picked: undefined }); renderSheet(); drawChart(); M.reveal(all('.readout, .records > li', sheet), { y: 8 }); },
+  'show-plan': () => openSheet({ kind: 'plan' }),
+  'show-gyms': () => openSheet({ kind: 'gyms' }),
+  'pick-gym': (el) => { selectGym(el.dataset.id); closeSheet(); render(); },
+  'pick-day': (el) => {
+    state.dayId = el.dataset.id;
+    render();
+    renderSheet();
+    M.reveal(all('.rows > li', sheet), { y: 12, stagger: 24 });
+  },
 
   start: (el) => {
     if (activeWorkout()) return;
@@ -710,12 +840,20 @@ const actions = {
     if (Date.now() - state.switchedAt < 600) return;
     state.switchedAt = Date.now();
     state.keypad = null;
+    const row = activeWorkout().current;
     changeWorkout((w) => {
       const { set, ex } = selection(w);
       if (!L.canComplete(set, ex)) return;
       set.done = true;
       set.at = Date.now();
       goToNext(w);
+    }, {
+      after: () => {
+        const done = screen.querySelector(`[data-key="item-${row}"]`);
+        M.animate(done.querySelector('.mark svg'), [{ opacity: 0, transform: 'scale(0.3) rotate(-24deg)' }, { opacity: 1, transform: 'none' }], M.LIVELY);
+        M.animate(done.querySelector('.result b'), [{ opacity: 0, transform: 'scale(0.8)' }, { opacity: 1, transform: 'none' }], M.LIVELY, 60);
+        M.draw(done.querySelector('.chalk'), 260);
+      },
     });
     showCurrentRow();
   },
@@ -826,6 +964,8 @@ const actions = {
     const { data, exportedAt } = state.sheet.backup;
     closeSheet();
     data.meta.push({ key: 'lastBackupAt', value: exportedAt });
+    // В старых копиях имени нет: оставляем то, что уже введено.
+    if (state.meta.name && !data.meta.some((m) => m.key === 'name')) data.meta.push({ key: 'name', value: state.meta.name });
     try {
       await db.replaceAll(data);
       await loadState();
@@ -864,11 +1004,12 @@ const actions = {
     d.auto = false;
     d.muscles = d.muscles.includes(id) ? d.muscles.filter((m) => m !== id) : [...d.muscles, id];
     renderSheet();
+    M.animate(sheet.querySelector(`[data-key="m-${id}"]`), [{ transform: 'scale(0.9)' }, { transform: 'none' }], M.LIVELY);
   },
 
   'edit-name': (el) => {
     const { store, id } = el.dataset;
-    openSheet({ kind: 'name', store, id, value: id ? state[store].find((r) => r.id === id).name : '' });
+    openSheet({ kind: 'name', store, id, value: store === 'me' ? state.meta.name ?? '' : id ? state[store].find((r) => r.id === id).name : '' });
   },
   'ask-remove-record': () => {
     const { store, id, value } = state.sheet;
@@ -892,8 +1033,14 @@ const actions = {
 const forms = {
   name: (form) => {
     const name = form.elements.name.value.trim();
-    if (!name) return;
     const { store, id } = state.sheet;
+    if (store === 'me') {
+      closeSheet();
+      setMeta('name', name);
+      render(() => { if (state.tab === 'train') M.words(screen.querySelector('.hello h1'), { delay: 120 }); });
+      return;
+    }
+    if (!name) return;
     const list = state[store];
     const record = id
       ? { ...list.find((r) => r.id === id), name }
@@ -995,9 +1142,12 @@ async function startOffline() {
   if (!('serviceWorker' in navigator)) return;
   try {
     const registration = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
-    const check = () => {
-      if (!activeWorkout() && !state.sheet) render();
-    };
+    // Перерисовываем, только если появилось новое сообщение, и не посреди приветствия.
+    const check = () => setTimeout(() => {
+      if (!activeWorkout() && !state.sheet && state.tab === 'train' && notice() !== state.shownNotice) {
+        render(() => M.reveal(all('.reminder'), { y: 20 }));
+      }
+    }, Math.max(0, 1800 - performance.now()));
     state.worker = registration;
     check();
     registration.addEventListener('updatefound', () => registration.installing?.addEventListener('statechange', check));

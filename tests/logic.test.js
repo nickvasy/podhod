@@ -126,6 +126,10 @@ eq('неотмеченный подход не считается',
 eq('упражнения нет в списке: узнаём по названию',
   L.weekMuscles([{ ...week[0], items: [{ exerciseId: '?', name: 'Икры', sets: [done(80, 12)] }] }], plan, monday).calves, 1);
 
+eq('вчера вечером', L.daysAgo(at(2026, 12, 24, 23), at(2026, 12, 25, 1)), 1);
+eq('сегодня утром', L.daysAgo(at(2026, 12, 25, 1), at(2026, 12, 25, 23)), 0);
+eq('через перевод часов', L.daysAgo(at(2026, 3, 27), at(2026, 3, 30)), 3);
+
 // График
 const bench = L.progress([week[1], week[0]], plan[0], null);
 eq('порядок от старых к новым', bench.points.map((p) => p.best.reps), [7, 8]);

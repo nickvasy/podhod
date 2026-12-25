@@ -361,3 +361,9 @@ export function hint(workouts, exercise, gymId) {
   const raised = before && (last.weight ?? 0) > (before.weight ?? 0);
   return { kind: raised && last.reps < exercise.repMin ? 'settle' : 'repeat', weight: last.weight, reps: last.reps + 1 };
 }
+
+/** Сколько календарных дней назад: вчера вечером это 1, даже если прошло два часа. */
+export function daysAgo(ms, now) {
+  const midnight = (t) => new Date(t).setHours(0, 0, 0, 0);
+  return Math.round((midnight(now) - midnight(ms)) / 864e5);
+}

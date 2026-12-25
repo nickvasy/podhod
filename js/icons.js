@@ -31,3 +31,31 @@ export const chalk =
   '<path d="M2 5.2C14 3.4 27 3.1 40 3.6c13 .5 25 .2 38-1.4" stroke-width="2.6"/>' +
   '<path d="M5 6.6c17-1.5 34-1.4 49-1.2 8 .1 14-.3 20-1" stroke-width="1.1" stroke-dasharray="9 1.5 4 2 13 1" opacity=".6"/>' +
   '</svg>';
+
+// Блин 15 кг с иконки приложения. Диск крутится, а блик света остаётся на месте.
+export const plate = `
+  <div class="plate" aria-hidden="true">
+    <svg class="disc" viewBox="0 0 200 200">
+      <defs><radialGradient id="face" cx="50%" cy="50%" r="50%"><stop offset=".5" stop-color="#e3b22a"/><stop offset="1" stop-color="#edc03a"/></radialGradient></defs>
+      <circle cx="100" cy="100" r="99" fill="#b58716"/>
+      <circle cx="100" cy="100" r="95" fill="url(#face)"/>
+      <circle cx="100" cy="100" r="79" fill="#cf9f20"/>
+      <circle cx="100" cy="100" r="77" fill="#dcab26"/>
+      <g fill="#8a6610" font-family="-apple-system, system-ui, sans-serif" font-weight="600" text-anchor="middle">
+        <text x="100" y="57" font-size="26">15</text>
+        <text x="100" y="57" font-size="26" transform="rotate(180 100 100)">15</text>
+        <text x="100" y="52" font-size="13" transform="rotate(90 100 100)">кг</text>
+        <text x="100" y="52" font-size="13" transform="rotate(270 100 100)">кг</text>
+      </g>
+      <circle cx="100" cy="100" r="34" fill="#c4951c"/>
+      <circle cx="100" cy="100" r="32" fill="#e6b730"/>
+      <circle cx="100" cy="100" r="22" fill="#8f8b82"/>
+      <circle cx="100" cy="100" r="20" fill="#dedbd3"/>
+      <circle cx="100" cy="100" r="12" fill="#191815"/>
+    </svg>
+    <svg class="shine" viewBox="0 0 200 200" fill="none" stroke="#fff6d8" stroke-linecap="round">
+      <path d="M14 82A88 88 0 0 1 74 16" stroke-width="5" opacity=".5"/>
+      <path d="M186 118A88 88 0 0 1 126 184" stroke-width="4" opacity=".16"/>
+      <path d="M85 90A18 18 0 0 1 95 82.5" stroke-width="2" opacity=".9"/>
+    </svg>
+  </div>`;
