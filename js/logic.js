@@ -19,16 +19,20 @@ export const MUSCLES = {
   quads: 'Квадрицепс',
   hamstrings: 'Бицепс бедра',
   adductors: 'Приводящие',
+  abductors: 'Отводящие',
   calves: 'Икры',
 };
 
 // Словарь: по каким словам в названии узнаём мышцу.
 // Порядок важен: сверху более точные варианты («бицепс бедра» раньше «бицепс»).
 // machine: вес зависит от зала. bodyweight: можно делать без отягощения.
+// assisted: гравитрон, вес на нём помогает, а не мешает.
 const DICTIONARY = [
+  [/(гравитрон|gravitron|assisted).*(брусь|отжимани|dip)|(брусь|отжимани|dip).*(гравитрон|gravitron|assisted)/, { muscles: ['chest'], machine: true, assisted: true }],
+  [/гравитрон|gravitron|assisted (pull|chin)/, { muscles: ['lats'], machine: true, assisted: true }],
   [/ше[яию]|neck/, { muscles: ['neck'] }],
   [/приводящ|сведени\S* (ног|бед)|adduct/, { muscles: ['adductors'], machine: true }],
-  [/отводящ|(отведени|разведени)\S* (ног|бед)|abduct/, { muscles: ['glutes'], machine: true }],
+  [/отводящ|(отведени|разведени)\S* (ног|бед)|abduct/, { muscles: ['abductors'], machine: true }],
   [/икр|голен|на носки|calf|calves/, { muscles: ['calves'], machine: true }],
   [/бицепс\S* бедр|сгибани\S* ног|leg curl|нордическ/, { muscles: ['hamstrings'], machine: true }],
   [/разгибани\S* ног|leg extension/, { muscles: ['quads'], machine: true }],
@@ -62,7 +66,7 @@ export function recognize(name) {
   if (!text) return null;
   for (const [pattern, info] of DICTIONARY) {
     if (pattern.test(text)) {
-      return { muscles: [...info.muscles], perGym: !!info.machine, bodyweight: !!info.bodyweight };
+      return { muscles: [...info.muscles], perGym: !!info.machine, bodyweight: !!info.bodyweight, assisted: !!info.assisted };
     }
   }
   return null;
@@ -112,15 +116,18 @@ export function weightStep(exercise, gymId) {
 /** Расчётный максимум на один повтор, формула Эпли. */
 export const oneRepMax = (weight, reps) => (reps === 1 ? weight : weight * (1 + reps / 30));
 
+/** Насколько тяжело: на гравитроне чем больше вес, тем легче, поэтому он идёт с минусом. */
+const load = (set, exercise) => (exercise?.assisted ? -1 : 1) * (set.weight ?? 0);
+
 /** Подход лучше прошлого? */
-export function isBetter(current, previous, bodyweight) {
+export function isBetter(current, previous, exercise) {
   if (!current || !previous || !current.reps || !previous.reps) return false;
-  const a = current.weight ?? 0;
-  const b = previous.weight ?? 0;
+  const a = load(current, exercise);
+  const b = load(previous, exercise);
   if (a >= b && current.reps >= previous.reps) return a > b || current.reps > previous.reps;
-  // Больше вес, но меньше повторов (или наоборот). Для своего веса честно сравнить
-  // нельзя: приложение не знает вес тела.
-  if (bodyweight || !a || !b) return false;
+  // Больше вес, но меньше повторов (или наоборот). Для своего веса и гравитрона честно
+  // сравнить нельзя: приложение не знает вес тела.
+  if (exercise?.bodyweight || exercise?.assisted || !a || !b) return false;
   return oneRepMax(a, current.reps) > oneRepMax(b, previous.reps);
 }
 
@@ -252,6 +259,7 @@ export function gymsWithRecords(workouts, exercise) {
  * Что считаем (metric):
  *   max   расчётный максимум на один раз;
  *   added дополнительный вес: вес тела неизвестен, поэтому максимум был бы неверным;
+ *   help  помощь гравитрона: чем меньше, тем лучше;
  *   reps  повторы, если упражнение всегда делалось без отягощения.
  * Тренажёры считаются внутри одного зала (gymId).
  */
@@ -262,10 +270,11 @@ export function progress(workouts, exercise, gymId) {
     .map((w) => ({ date: w.startedAt, sets: w.items.filter((i) => i.exerciseId === exercise.id).flatMap(doneSets) }))
     .filter((d) => d.sets.length);
   const weighted = days.some((d) => d.sets.some((s) => s.weight));
-  const metric = !weighted ? 'reps' : exercise.bodyweight ? 'added' : 'max';
-  const value = (s) => (metric === 'reps' ? s.reps : metric === 'added' ? s.weight ?? 0 : oneRepMax(s.weight ?? 0, s.reps));
+  const metric = !weighted ? 'reps' : exercise.assisted ? 'help' : exercise.bodyweight ? 'added' : 'max';
+  const value = (s) => (metric === 'reps' ? s.reps : metric !== 'max' ? s.weight ?? 0 : oneRepMax(s.weight ?? 0, s.reps));
+  const score = (s) => (metric === 'help' ? -value(s) : value(s));
   const points = days.map(({ date, sets }) => {
-    const best = sets.reduce((a, b) => (value(b) > value(a) || (value(b) === value(a) && b.reps > a.reps) ? b : a));
+    const best = sets.reduce((a, b) => (score(b) > score(a) || (score(b) === score(a) && b.reps > a.reps) ? b : a));
     return { date, sets, best, value: Math.round(value(best) * 10) / 10 };
   });
   return { metric, points };
@@ -292,11 +301,11 @@ export const STALL = 4;  // столько тренировок подряд б�
  *   normal  обычная работа;
  *   light   застой: вес пониже, повторов побольше;
  *   sets    и это не помогло: нужен второй подход.
- * Рост: расчётный максимум выше всех прежних. Для своего веса максимум посчитать нельзя,
+ * Рост: расчётный максимум выше всех прежних. Для своего веса и гравитрона его посчитать нельзя,
  * поэтому там рост, это результат, которого раньше не было ни по весу, ни по повторам.
  */
 function trainingPhase(points, exercise) {
-  const byMax = !exercise.bodyweight && points.some((p) => p.best.weight);
+  const byMax = !exercise.bodyweight && !exercise.assisted && points.some((p) => p.best.weight);
   const max = (set) => oneRepMax(set.weight ?? 0, set.reps);
   const covers = (a, b) => (a.weight ?? 0) >= (b.weight ?? 0) && a.reps >= b.reps;
   let phase = 'normal', stall = 0, best = null, stuckAt = null, returnTo = null, heavier = false;
@@ -330,10 +339,20 @@ function trainingPhase(points, exercise) {
  *   record  лёгкий вес уже идёт: с reps повторов начинается новый максимум
  *   back    максимум вырос, можно вернуться к weight
  *   sets    второй подход (для своего веса ещё и небольшое отягощение weight)
+ *   free    гравитрон уже без помощи: пора делать упражнение без тренажёра
  */
 export function hint(workouts, exercise, gymId) {
   const { points } = progress(workouts, exercise, gymId);
   if (!points.length) return null;
+  if (!exercise.assisted) return advise(points, exercise, gymId);
+  // Гравитрон: считаем помощь отрицательным весом. Тогда «прибавить» само значит «убавить помощь».
+  const last = points[points.length - 1].best;
+  if (!last.weight && last.reps >= exercise.repMax) return { kind: 'free' };
+  const tip = advise(points.map((p) => ({ ...p, best: { ...p.best, weight: load(p.best, exercise) } })), exercise, gymId);
+  return tip.weight == null ? tip : { ...tip, weight: Math.max(0, -tip.weight) };
+}
+
+function advise(points, exercise, gymId) {
   const { best: last, sets } = points[points.length - 1];
   const before = points[points.length - 2]?.best;
   const step = weightStep(exercise, gymId);

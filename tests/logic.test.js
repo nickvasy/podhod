@@ -16,7 +16,8 @@ const names = {
   'Тяга Т грифа': ['midBack'], 'Тяга Т-грифа': ['midBack'], 'Махи': ['sideDelts'],
   'Бицепс': ['biceps'], 'Трицепс': ['triceps'], 'Молотки': ['forearms'], 'Брусья': ['chest'],
   'Шея': ['neck'], 'Шея боком': ['neck'], 'Присяд в гакке': ['quads'], 'Присед в гакке': ['quads'],
-  'SLDL': ['hamstrings', 'glutes'], 'Приводящие': ['adductors'], 'Отводящие': ['glutes'],
+  'SLDL': ['hamstrings', 'glutes'], 'Приводящие': ['adductors'], 'Отводящие': ['abductors'], 'Разведение ног': ['abductors'],
+  'Гравитрон': ['lats'], 'Подтягивания в гравитроне': ['lats'], 'Брусья в гравитроне': ['chest'], 'Гравитрон, брусья': ['chest'],
   'Икроножные': ['calves'], 'Пресс': ['abs'], 'Сгибание ног': ['hamstrings'], 'Бицепс бедра': ['hamstrings'],
   'Разгибание ног': ['quads'], 'Жим ногами': ['quads'], 'Обратная бабочка': ['rearDelts'],
   'Тяга верхнего блока': ['lats'], 'Горизонтальная тяга': ['midBack'], 'Жим стоя': ['frontDelts'],
@@ -49,7 +50,7 @@ eq('больше повторов', L.isBetter(s(30, 8), s(30, 7)), true);
 eq('так же', L.isBetter(s(30, 8), s(30, 8)), false);
 eq('больше вес, меньше повторов, сильнее', L.isBetter(s(32.5, 6), s(30, 8)), true);
 eq('больше вес, сильно меньше повторов', L.isBetter(s(32.5, 3), s(30, 8)), false);
-eq('свой вес: неоднозначно, не хвалим', L.isBetter(s(20, 6), s(15, 9), true), false);
+eq('свой вес: неоднозначно, не хвалим', L.isBetter(s(20, 6), s(15, 9), { bodyweight: true }), false);
 
 // Два зала
 const done = (weight, reps) => ({ weight, reps, done: true });
@@ -198,6 +199,26 @@ eq('свой вес: застой', tip(pull, [null, 7], [null, 7], [null, 6], [
 eq('свой вес: застой при двух подходах', tip(pull, [null, 7], [null, 7], [null, 6], [null, 7], [null, 7, 6]), { kind: 'raise', weight: 2.5, reps: 7 });
 eq('с отягощением: застой', tip(pull, [15, 7], [15, 7], [15, 7], [15, 7], [15, 7]), { kind: 'sets', weight: null });
 eq('с отягощением: больше вес это рост', kind(pull, [15, 8], [15, 8], [15, 8], [17.5, 5], [17.5, 6], [17.5, 6]), 'repeat');
+
+// Гравитрон: вес помогает, поэтому всё наоборот
+const grav = { ...curl, id: 'g', assisted: true };
+eq('гравитрон узнаётся по названию', [L.recognize('Подтягивания в гравитроне').assisted, L.recognize('Подтягивания').assisted], [true, false]);
+eq('гравитрон: меньше помощи лучше', [L.isBetter(s(22.5, 8), s(25, 8), grav), L.isBetter(s(27.5, 8), s(25, 8), grav)], [true, false]);
+eq('гравитрон: больше повторов лучше', L.isBetter(s(25, 8), s(25, 7), grav), true);
+eq('гравитрон: без помощи лучше', L.isBetter(s(0, 8), s(2.5, 8), grav), true);
+eq('гравитрон: неоднозначно, не хвалим', [L.isBetter(s(22.5, 6), s(25, 8), grav), L.isBetter(s(30, 12), s(25, 8), grav)], [false, false]);
+eq('гравитрон: 8 повторов, помощь убавить', tip(grav, [25, 8]), { kind: 'raise', weight: 22.5, reps: 8 });
+eq('гравитрон: внутри диапазона', tip(grav, [25, 6]), { kind: 'repeat', weight: 25, reps: 7 });
+eq('гравитрон: 5 после уменьшения помощи', tip(grav, [25, 8], [22.5, 5]), { kind: 'settle', weight: 22.5, reps: 6 });
+eq('гравитрон: больше помощи и мало повторов', kind(grav, [25, 8], [27.5, 5]), 'repeat');
+eq('гравитрон: ниже нуля не бывает', tip(grav, [2, 8]), { kind: 'raise', weight: 0, reps: 8 });
+eq('гравитрон: уже без помощи', [tip(grav, [0, 8]), tip(grav, [0, 6])], [{ kind: 'free' }, { kind: 'repeat', weight: 0, reps: 7 }]);
+eq('гравитрон: застой, второй подход', tip(grav, [25, 7], [25, 7], [25, 6], [25, 7], [25, 7]), { kind: 'sets', weight: null });
+eq('гравитрон: меньше помощи это рост', kind(grav, [25, 7], [25, 7], [25, 7], [22.5, 6], [22.5, 6], [22.5, 6]), 'repeat');
+const helped = L.progress(story(grav, [[25, 8], [30, 8, 8], [22.5, 6]]), grav, 'A');
+eq('гравитрон: график помощи', [helped.metric, helped.points.map((p) => p.value)], ['help', [25, 30, 22.5]]);
+const two = story(grav, [[25, 8]]); two[0].items[0].sets.push(done(20, 6));
+eq('гравитрон: лучший подход с меньшей помощью', L.progress(two, grav, 'A').points[0].value, 20);
 eq('незавершённая тренировка не влияет', L.hint(story(curl, [[30, 8]]).map((x) => ({ ...x, finishedAt: null })), curl, 'A'), null);
 eq('скрытая подсказка не остаётся в истории',
   'hintOff' in L.finishWorkout({ items: [{ exerciseId: 'c', hintOff: true, sets: [done(30, 8)] }] }, 1).items[0], false);

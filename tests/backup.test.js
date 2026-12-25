@@ -10,7 +10,7 @@ const sample = () => ({
   days: [{ id: 'U', name: 'Upper', order: 0, exerciseIds: ['x', 'y'] }],
   exercises: [
     { id: 'x', name: 'Жим "лёжа" <b>', muscles: ['chest'], perGym: false, bodyweight: false, repMin: 6, repMax: 8, step: 2.5, stepByGym: {} },
-    { id: 'y', name: 'Брусья', muscles: ['chest'], perGym: true, bodyweight: true, repMin: 6, repMax: 8, step: 1.25, stepByGym: { A: 5 } },
+    { id: 'y', name: 'Брусья', muscles: ['chest'], perGym: true, bodyweight: false, assisted: true, repMin: 6, repMax: 8, step: 1.25, stepByGym: { A: 5 } },
   ],
   workouts: [
     { id: 'w1', dayId: 'U', dayName: 'Upper', gymId: 'A', startedAt: 10, finishedAt: 20,

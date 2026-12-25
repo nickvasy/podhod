@@ -5,14 +5,17 @@ import { scaleTicks, formatNumber } from './logic.js';
 const HEIGHT = 208;
 const PAD = { top: 12, right: 12, bottom: 28, left: 44 };
 
-/** Где на рисунке стоит каждая точка. */
-export function layout(points, width) {
+/** Где на рисунке стоит каждая точка. down: рост это уменьшение, поэтому шкала перевёрнута и линия всё равно идёт вверх. */
+export function layout(points, width, down = false) {
   const ticks = scaleTicks(Math.min(...points.map((p) => p.value)), Math.max(...points.map((p) => p.value)));
   const low = ticks[0], high = ticks[ticks.length - 1];
   const first = points[0].date, last = points[points.length - 1].date;
   const right = width - PAD.right, bottom = HEIGHT - PAD.bottom;
   const x = (date) => PAD.left + ((date - first) / (last - first || 1)) * (right - PAD.left);
-  const y = (value) => bottom - ((value - low) / (high - low)) * (bottom - PAD.top);
+  const y = (value) => {
+    const share = (value - low) / (high - low);
+    return bottom - (down ? 1 - share : share) * (bottom - PAD.top);
+  };
   return { ticks, right, bottom, y, spots: points.map((p) => ({ x: x(p.date), y: y(p.value) })) };
 }
 
@@ -20,8 +23,8 @@ export function layout(points, width) {
 export const nearest = (spots, x) =>
   spots.reduce((best, s, i) => (Math.abs(s.x - x) < Math.abs(spots[best].x - x) ? i : best), 0);
 
-export function chart(points, selected, width, { label, dateText }) {
-  const { ticks, right, bottom, y, spots } = layout(points, width);
+export function chart(points, selected, width, { label, dateText, down }) {
+  const { ticks, right, bottom, y, spots } = layout(points, width, down);
   const n = (v) => v.toFixed(1);
   // Когда тренировок много, кружки слиплись бы: оставляем линию и выбранную точку.
   const roomy = (right - PAD.left) / spots.length >= 14;

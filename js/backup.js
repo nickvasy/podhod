@@ -67,7 +67,7 @@ export function readBackup(text) {
     return {
       name: text1(e.name, where),
       muscles: array(e.muscles, where).filter((m) => Object.hasOwn(MUSCLES, m)),
-      perGym: !!e.perGym, bodyweight: !!e.bodyweight,
+      perGym: !!e.perGym, bodyweight: !!e.bodyweight, ...(e.assisted ? { assisted: true } : {}),
       repMin, repMax: whole(e.repMax, where, repMin),
       step: number(e.step, where, 0.01),
       stepByGym: Object.fromEntries(Object.entries(e.stepByGym ?? {}).map(([k, v]) => [k, number(v, where, 0.01)])),

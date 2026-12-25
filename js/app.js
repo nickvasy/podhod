@@ -281,7 +281,7 @@ function workoutRow(w, item, index) {
   const ex = exercise(item.exerciseId) ?? item;
   const prev = previous(ex, w.gymId);
   const sets = item.sets.filter((s) => s.done);
-  const better = sets.some((s, i) => L.isBetter(s, prev && !prev.otherGym ? prev.sets[i] : null, ex.bodyweight));
+  const better = sets.some((s, i) => L.isBetter(s, prev && !prev.otherGym ? prev.sets[i] : null, ex));
   const done = L.isItemDone(item);
   const before = prev && !prev.otherGym ? L.formatSets(prev.sets) : '';
   return `<li><button class="row ${done ? 'done' : ''}" data-do="open-item" data-index="${index}" data-key="item-${index}" ${w.current === index ? 'aria-current="true"' : ''}>
@@ -327,18 +327,20 @@ function panel(w) {
 }
 
 // Подсказка: одна строка, её можно скрыть на сегодня. Числа она сама не меняет.
-function hintText(tip) {
+function hintText(tip, ex) {
   const kg = (n) => `<b>${L.formatNumber(n)} кг</b>`;
   const reps = (n) => count(n, 'повтор', 'повтора', 'повторов');
   const keep = tip.weight ? `Оставь ${kg(tip.weight)}, цель ${reps(tip.reps)}` : `Цель ${reps(tip.reps)}`;
   return {
-    raise: () => `Пора прибавить, попробуй ${kg(tip.weight)}`,
-    settle: () => `После прибавки это нормально. ${keep}`,
+    raise: () => (!ex.assisted ? `Пора прибавить, попробуй ${kg(tip.weight)}`
+      : tip.weight ? `Пора убавить помощь, попробуй ${kg(tip.weight)}` : 'Попробуй <b>без помощи</b>, поставь 0 кг'),
+    settle: () => `${ex.assisted ? 'С меньшей помощью' : 'После прибавки'} это нормально. ${keep}`,
     repeat: () => keep,
     lighter: () => `Рост остановился. Попробуй ${kg(tip.weight)} на ${tip.from}–${tip.to} повторов до отказа`,
     record: () => `Оставь ${kg(tip.weight)}, до отказа. ${reps(tip.reps)} это новый максимум`,
     back: () => `Максимум вырос. Вернись к ${kg(tip.weight)}`,
     sets: () => `Рост остановился. Попробуй второй подход${tip.weight ? ` или ${kg(tip.weight)}` : ''}`,
+    free: () => 'Помощь больше не нужна, пробуй без тренажёра',
   }[tip.kind]();
 }
 
@@ -346,7 +348,7 @@ function hintLine(w, item, index, ex) {
   // Во втором подходе и после «Готово» совет о рабочем весе уже не нужен.
   if (item.hintOff || state.keypad || index > 0 || item.sets[index].done) return '';
   const tip = L.hint(state.workouts, ex, w.gymId);
-  return tip ? `<div class="tip"><p>${hintText(tip)}</p>
+  return tip ? `<div class="tip"><p>${hintText(tip, ex)}</p>
     <button class="square" data-do="hide-hint" aria-label="Скрыть подсказку на сегодня">${icon('close')}</button></div>` : '';
 }
 
@@ -565,7 +567,7 @@ function workoutSheet(s) {
     <ul class="rows">${w.items.map((item) => {
       const ex = exercise(item.exerciseId);
       const prev = L.previousResult(earlier, ex ?? { id: item.exerciseId }, w.gymId);
-      const better = item.sets.some((set, i) => L.isBetter(set, prev && !prev.otherGym ? prev.sets[i] : null, ex?.bodyweight));
+      const better = item.sets.some((set, i) => L.isBetter(set, prev && !prev.otherGym ? prev.sets[i] : null, ex));
       const inside = `<span class="name">${esc(ex?.name ?? item.name)}</span>
         <span class="result"><b ${better ? 'class="better"' : ''}>${L.formatSets(item.sets)}${better ? chalk + '<span class="hidden">, лучше прошлого раза</span>' : ''}</b></span>`;
       return ex
@@ -578,6 +580,7 @@ const METRICS = {
   max: { title: 'Расчётный максимум на один раз', unit: 'кг' },
   added: { title: 'Дополнительный вес', unit: 'кг' },
   reps: { title: 'Повторы со своим весом', unit: 'повт.' },
+  help: { title: 'Помощь тренажёра: чем меньше, тем лучше', unit: 'кг', down: true },
 };
 const chartWidth = () => Math.min(window.innerWidth, 520) - 32;
 
@@ -585,15 +588,15 @@ function progressSheet(s) {
   const ex = exercise(s.id);
   const places = ex.perGym ? L.gymsWithRecords(state.workouts, ex) : [];
   const { metric, points } = L.progress(state.workouts, ex, s.gymId);
-  const { title, unit } = METRICS[metric];
-  s.points = points;
+  const { title, unit, down } = METRICS[metric];
+  Object.assign(s, { points, down });
   s.picked = Math.min(s.picked ?? Infinity, points.length - 1);
   return `${sheetHead(esc(ex.name), title + (places.length === 1 && gymName(places[0]) ? `, ${esc(gymName(places[0]))}` : ''))}
     <div class="stack">
       ${places.length > 1 ? segmented('Зал', places.map((id) => ({ id: id ?? '', name: gymName(id) || 'Без зала' })), s.gymId ?? '', 'progress-gym') : ''}
       <p class="readout"><b><span data-read="value"></span> <small>${unit}</small></b><span data-read="set"></span></p>
       ${points.length > 1
-        ? chart(points, s.picked, chartWidth(), { label: `График: ${title.toLowerCase()}. Все значения есть в списке ниже`, dateText: recordDate })
+        ? chart(points, s.picked, chartWidth(), { label: `График: ${title.toLowerCase()}. Все значения есть в списке ниже`, dateText: recordDate, down })
         : '<p class="note">Пока одна запись. Линия появится после следующей тренировки</p>'}
     </div>
     ${points.length > 1 ? `<ul class="rows records">${[...points].reverse().map((p) => `
@@ -685,7 +688,8 @@ function exerciseSheet(s) {
       <fieldset><legend>Мышцы</legend><div id="muscles">${muscleField(d)}</div></fieldset>
       <div class="pair">${number('repMin', 'Повторы от', d.repMin)}${number('repMax', 'до', d.repMax)}</div>
       <div id="switches">${toggleField(d, 'perGym', 'Тренажёр', 'Вес сравнивается только внутри одного зала')}
-      ${toggleField(d, 'bodyweight', 'Можно со своим весом', 'Пишется только утяжеление')}</div>
+      ${toggleField(d, 'bodyweight', 'Можно со своим весом', 'Пишется только утяжеление')}
+      ${toggleField(d, 'assisted', 'Гравитрон', 'Вес помогает: чем он меньше, тем лучше')}</div>
       ${number('step', 'Шаг веса, кг', d.step)}
       ${d.perGym ? gyms().map((g) => number(`step:${g.id}`, `Шаг в ${esc(g.name)}, если другой`, d.stepByGym[g.id] ?? '')).join('') : ''}
       <p class="error" id="form-error" role="alert"></p>
@@ -700,7 +704,7 @@ function openExerciseForm({ id = null, dayId = null, then = null }) {
     kind: 'exercise', id, dayId, then,
     draft: ex
       ? { ...structuredClone(ex), stepByGym: mapValues(ex.stepByGym ?? {}, L.formatNumber), step: L.formatNumber(ex.step), auto: false }
-      : { name: '', muscles: [], perGym: false, bodyweight: false, repMin: 6, repMax: 8, step: '2,5', stepByGym: {}, auto: true },
+      : { name: '', muscles: [], perGym: false, bodyweight: false, assisted: false, repMin: 6, repMax: 8, step: '2,5', stepByGym: {}, auto: true },
   });
 }
 
@@ -1089,13 +1093,20 @@ sheet.addEventListener('input', (event) => {
   if (state.sheet?.kind !== 'exercise') return;
   const d = state.sheet.draft;
   const { name, value, checked } = event.target;
-  if (name === 'perGym' || name === 'bodyweight') { d[name] = checked; d.touched = true; renderSheet(); return; }
+  if (['perGym', 'bodyweight', 'assisted'].includes(name)) {
+    Object.assign(d, { [name]: checked, touched: true });
+    // Помощь и утяжеление одновременно не бывают, а гравитроны в залах разные.
+    if (checked && name === 'assisted') Object.assign(d, { bodyweight: false, perGym: true });
+    if (checked && name === 'bodyweight') d.assisted = false;
+    renderSheet();
+    return;
+  }
   if (name.startsWith('step:')) { d.stepByGym[name.slice(5)] = value; return; }
   d[name] = value;
   if (name === 'name' && d.auto) {
     const found = L.recognize(value);
     d.muscles = found?.muscles ?? [];
-    if (!d.touched) { d.perGym = !!found?.perGym; d.bodyweight = !!found?.bodyweight; }
+    if (!d.touched) { d.perGym = !!found?.perGym; d.bodyweight = !!found?.bodyweight; d.assisted = !!found?.assisted; }
     renderSheet();
   }
 });
@@ -1105,7 +1116,7 @@ for (const type of ['pointerdown', 'pointermove']) {
   sheet.addEventListener(type, (event) => {
     const svg = event.target.closest?.('.chart');
     if (!svg || (type === 'pointermove' && event.pointerType === 'touch' && !event.isPrimary)) return;
-    const { spots } = layout(state.sheet.points, svg.width.baseVal.value);
+    const { spots } = layout(state.sheet.points, svg.width.baseVal.value, state.sheet.down);
     const index = nearest(spots, event.clientX - svg.getBoundingClientRect().left);
     if (index === state.sheet.picked) return;
     state.sheet.picked = index;
