@@ -9,6 +9,8 @@ const PATHS = {
   plus: '<path d="M5 12h14M12 5v14"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
   more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+  history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2"/>',
+  left: '<path d="m15 18-6-6 6-6"/>',
   right: '<path d="m9 18 6-6-6-6"/>',
   up: '<path d="m5 12 7-7 7 7M12 19V5"/>',
   down: '<path d="M12 5v14M19 12l-7 7-7-7"/>',

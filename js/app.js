@@ -3,6 +3,8 @@ import * as db from './db.js';
 import * as L from './logic.js';
 import * as B from './backup.js';
 import { icon, chalk } from './icons.js';
+import { bodyMap } from './body.js';
+import { chart, layout, nearest, moveCursor } from './chart.js';
 
 const screen = document.getElementById('screen');
 const sheet = document.getElementById('sheet');
@@ -12,10 +14,12 @@ const fileInput = document.getElementById('backup-file');
 const state = {
   gyms: [], days: [], exercises: [], workouts: [],
   meta: {},            // мелочи: последний зал, дата последней копии
-  tab: 'train',        // train | program
+  tab: 'train',        // train | history | program
   gymId: null,         // выбранный зал
   dayId: null,         // выбранный день на экране «Тренировка»
   programDayId: null,  // выбранный день на экране «Программа»
+  part: 'week',        // раздел истории: week | workouts | progress
+  weekShift: 0,        // какая неделя на карте: 0 эта, -1 прошлая
   ordering: false,     // режим изменения порядка
   keypad: null,        // { field, text } пока открыта цифровая клавиатура
   sheet: null,         // открытое окно снизу
@@ -29,6 +33,10 @@ const state = {
 const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+const muscleNames = (list) => {
+  const text = list.map((m) => L.MUSCLES[m]).join(', ').toLowerCase();
+  return text && text[0].toUpperCase() + text.slice(1);
+};
 const byOrder = (a, b) => a.order - b.order;
 const days = () => [...state.days].sort(byOrder);
 const gyms = () => state.gyms.filter((g) => !g.archived).sort(byOrder);
@@ -40,6 +48,12 @@ const range = (ex) => (ex.repMin === ex.repMax ? `${ex.repMin}` : `${ex.repMin}�
 
 const shortDate = (ms) =>
   new Date(ms).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '');
+// Год пишем только у прошлых лет, иначе декабрь разных лет не отличить.
+const recordDate = (ms) => shortDate(ms) + (new Date(ms).getFullYear() === new Date().getFullYear() ? '' : ` ${new Date(ms).getFullYear()}`);
+const shortDay = (ms) => {
+  const weekday = new Date(ms).toLocaleDateString('ru-RU', { weekday: 'short' });
+  return `${weekday}, ${recordDate(ms)}`;
+};
 const longDate = (ms) => {
   const text = new Date(ms).toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
   return text[0].toUpperCase() + text.slice(1);
@@ -76,8 +90,8 @@ function render() {
   const focus = document.activeElement?.dataset?.key;
   const view = screen.dataset.view;
   const workout = activeWorkout();
-  const next = workout ? 'workout' : state.tab;
-  screen.innerHTML = workout ? workoutScreen(workout) : (state.tab === 'program' ? programScreen() : startScreen());
+  const next = workout ? 'workout' : state.tab === 'history' ? `history-${state.part}` : state.tab;
+  screen.innerHTML = workout ? workoutScreen(workout) : { train: startScreen, history: historyScreen, program: programScreen }[state.tab]();
   screen.dataset.view = next;
   if (view === next) {
     const area = screen.querySelector('.scroll');
@@ -89,6 +103,7 @@ function render() {
 const tabs = () => `
   <nav class="tabs">
     <button data-do="tab" data-tab="train" ${state.tab === 'train' ? 'aria-current="page"' : ''}>${icon('dumbbell')}Тренировка</button>
+    <button data-do="tab" data-tab="history" ${state.tab === 'history' ? 'aria-current="page"' : ''}>${icon('history')}История</button>
     <button data-do="tab" data-tab="program" ${state.tab === 'program' ? 'aria-current="page"' : ''}>${icon('list')}Программа</button>
   </nav>`;
 
@@ -285,7 +300,7 @@ function programScreen() {
                 <button class="square" data-do="move" data-index="${i}" data-dir="-1" data-key="up-${i}" aria-label="Выше: ${esc(ex.name)}" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button>
                 <button class="square" data-do="move" data-index="${i}" data-dir="1" data-key="down-${i}" aria-label="Ниже: ${esc(ex.name)}" ${i === list.length - 1 ? 'disabled' : ''}>${icon('down')}</button></li>`
             : `<li><button class="row" data-do="edit-exercise" data-id="${esc(ex.id)}">
-                <span class="name">${esc(ex.name)}<small>${ex.muscles.map((m) => L.MUSCLES[m]).join(', ')}</small></span>
+                <span class="name">${esc(ex.name)}<small>${muscleNames(ex.muscles)}</small></span>
                 <span class="result">${range(ex)}</span>${icon('right')}</button></li>`).join('')}
           <li><button class="add" data-do="pick" data-purpose="add-to-day" data-id="${esc(day.id)}">${icon('plus')}Добавить упражнение</button></li>
         </ul>` : '<p class="note">Начни с тренировочного дня, например Upper</p>'}
@@ -306,6 +321,65 @@ function programScreen() {
       </ul>
     </div>
     ${tabs()}`;
+}
+
+// Экран «История»: неделя, тренировки, прогресс
+function historyScreen() {
+  const finished = state.workouts.filter((w) => w.finishedAt).sort((a, b) => b.startedAt - a.startedAt);
+  const [title, body] = { week: weekPart, workouts: workoutsPart, progress: progressPart }[state.part](finished);
+  return `
+    <header class="top"><h1>${title}</h1></header>
+    <div class="scroll">${body}</div>
+    <div class="dock">${segmented('Раздел', [{ id: 'week', name: 'Неделя' }, { id: 'workouts', name: 'Тренировки' }, { id: 'progress', name: 'Прогресс' }], state.part, 'history-part')}</div>
+    ${tabs()}`;
+}
+
+function weekName(start) {
+  const from = new Date(start);
+  const to = new Date(L.weekStart(start, 1) - 1);
+  const month = (d) => d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+  return from.getMonth() === to.getMonth() ? `${from.getDate()}–${month(to)}` : `${month(from)} – ${month(to)}`;
+}
+
+function weekPart(finished) {
+  const start = L.weekStart(Date.now(), state.weekShift);
+  const oldest = finished.length ? L.weekStart(finished[finished.length - 1].startedAt) : start;
+  const load = L.weekMuscles(finished, state.exercises, start);
+  const names = (fits) => Object.keys(L.MUSCLES).filter((m) => fits(load[m]));
+  const line = (level, label, list) => (list.length
+    ? `<li><i class="level-${level}"></i><b>${label}</b><span>${muscleNames(list)}</span></li>` : '');
+  const title = state.weekShift === 0 ? 'Эта неделя' : state.weekShift === -1 ? 'Прошлая неделя' : 'Неделя';
+  return [title, `
+    <div class="week-nav">
+      <button class="square" data-do="week" data-dir="-1" data-key="week-back" aria-label="Предыдущая неделя" ${start <= oldest ? 'disabled' : ''}>${icon('left')}</button>
+      <p>${weekName(start)}</p>
+      <button class="square" data-do="week" data-dir="1" data-key="week-next" aria-label="Следующая неделя" ${state.weekShift >= 0 ? 'disabled' : ''}>${icon('right')}</button>
+    </div>
+    ${bodyMap(load)}
+    <ul class="levels">
+      ${line(2, '2 раза и больше', names((n) => n >= 2))}
+      ${line(1, '1 раз', names((n) => n === 1))}
+      ${line(0, 'Не было', names((n) => n === 0))}
+    </ul>`];
+}
+
+const workoutPlace = (w) => [shortDay(w.startedAt), gymName(w.gymId)].filter(Boolean).join(', ');
+
+function workoutsPart(finished) {
+  if (!finished.length) return ['Тренировки', '<p class="note">Здесь появятся завершённые тренировки</p>'];
+  return ['Тренировки', `<ul class="rows">${finished.map((w) => `
+    <li><button class="row" data-do="open-workout" data-id="${esc(w.id)}"><span class="name">${esc(w.dayName)}<small>${esc(workoutPlace(w))}</small></span>
+      <span class="result">${count(w.items.length, 'упражнение', 'упражнения', 'упражнений')}</span>${icon('right')}</button></li>`).join('')}</ul>`];
+}
+
+function progressPart(finished) {
+  // Сначала упражнения из программы в её порядке, потом остальные, у которых есть записи.
+  const order = [...new Set([...days().flatMap((d) => d.exerciseIds), ...state.exercises.map((e) => e.id)])];
+  const rows = order.map(exercise).filter(Boolean).map((ex) => ({ ex, last: L.previousResult(finished, ex, null) })).filter((r) => r.last);
+  if (!rows.length) return ['Прогресс', '<p class="note">График появится после первых тренировок</p>'];
+  return ['Прогресс', `<ul class="rows">${rows.map(({ ex, last }) => `
+    <li><button class="row" data-do="open-progress" data-id="${esc(ex.id)}"><span class="name">${esc(ex.name)}</span>
+      <span class="result">${L.formatSets(last.sets)}<small>${shortDate(last.date)}</small></span>${icon('right')}</button></li>`).join('')}</ul>`];
 }
 
 // ---------- Окна снизу ----------
@@ -334,7 +408,8 @@ function renderSheet() {
   if (!s) return;
   const focus = sheet.contains(document.activeElement) ? document.activeElement.dataset.key : null;
   sheet.className = s.kind;
-  sheet.innerHTML = { menu: menuSheet, confirm: confirmSheet, finish: finishSheet, picker: pickerSheet, message: messageSheet, load: loadSheet, name: nameSheet, exercise: exerciseSheet }[s.kind](s);
+  sheet.innerHTML = { menu: menuSheet, confirm: confirmSheet, finish: finishSheet, picker: pickerSheet, message: messageSheet, load: loadSheet, workout: workoutSheet, progress: progressSheet, name: nameSheet, exercise: exerciseSheet }[s.kind](s);
+  if (s.kind === 'progress') showPicked();
   if (focus) sheet.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
 }
 
@@ -347,6 +422,56 @@ function menuSheet() {
       <button class="secondary" data-do="pick" data-purpose="replace">Заменить упражнение</button>
       <button class="secondary danger" data-do="remove-item">Убрать упражнение</button>
     </div>`;
+}
+
+function workoutSheet(s) {
+  const w = state.workouts.find((x) => x.id === s.id);
+  const earlier = state.workouts.filter((x) => x.startedAt < w.startedAt);
+  return `${sheetHead(esc(w.dayName), esc(workoutPlace(w)))}
+    <ul class="rows">${w.items.map((item) => {
+      const ex = exercise(item.exerciseId);
+      const prev = L.previousResult(earlier, ex ?? { id: item.exerciseId }, w.gymId);
+      const better = item.sets.some((set, i) => L.isBetter(set, prev && !prev.otherGym ? prev.sets[i] : null, ex?.bodyweight));
+      const inside = `<span class="name">${esc(ex?.name ?? item.name)}</span>
+        <span class="result"><b ${better ? 'class="better"' : ''}>${L.formatSets(item.sets)}${better ? chalk + '<span class="hidden">, лучше прошлого раза</span>' : ''}</b></span>`;
+      return ex
+        ? `<li><button class="row" data-do="open-progress" data-id="${esc(ex.id)}" data-gym="${esc(w.gymId ?? '')}">${inside}${icon('right')}</button></li>`
+        : `<li class="row">${inside}</li>`;
+    }).join('')}</ul>`;
+}
+
+const METRICS = {
+  max: { title: 'Расчётный максимум на один раз', unit: 'кг' },
+  added: { title: 'Дополнительный вес', unit: 'кг' },
+  reps: { title: 'Повторы со своим весом', unit: 'повт.' },
+};
+const chartWidth = () => Math.min(window.innerWidth, 520) - 32;
+
+function progressSheet(s) {
+  const ex = exercise(s.id);
+  const places = ex.perGym ? L.gymsWithRecords(state.workouts, ex) : [];
+  const { metric, points } = L.progress(state.workouts, ex, s.gymId);
+  const { title, unit } = METRICS[metric];
+  s.points = points;
+  s.picked = Math.min(s.picked ?? Infinity, points.length - 1);
+  return `${sheetHead(esc(ex.name), title + (places.length === 1 && gymName(places[0]) ? `, ${esc(gymName(places[0]))}` : ''))}
+    <div class="stack">
+      ${places.length > 1 ? segmented('Зал', places.map((id) => ({ id: id ?? '', name: gymName(id) || 'Без зала' })), s.gymId ?? '', 'progress-gym') : ''}
+      <p class="readout"><b><span data-read="value"></span> <small>${unit}</small></b><span data-read="set"></span></p>
+      ${points.length > 1
+        ? chart(points, s.picked, chartWidth(), { label: `График: ${title.toLowerCase()}. Все значения есть в списке ниже`, dateText: recordDate })
+        : '<p class="note">Пока одна запись. Линия появится после следующей тренировки</p>'}
+    </div>
+    ${points.length > 1 ? `<ul class="rows records">${[...points].reverse().map((p) => `
+      <li class="row"><span class="name">${recordDate(p.date)}</span><span class="result">${L.formatSets(p.sets)}</span></li>`).join('')}</ul>` : ''}`;
+}
+
+/** Числа выбранной точки над графиком: там их не закрывает палец. */
+function showPicked() {
+  const { points, picked } = state.sheet;
+  const point = points[picked];
+  sheet.querySelector('[data-read="value"]').textContent = L.formatNumber(point.value);
+  sheet.querySelector('[data-read="set"]').textContent = `${L.formatSet(point.best)}, ${recordDate(point.date)}`;
 }
 
 const confirmSheet = (s) => `${sheetHead(esc(s.title), esc(s.text))}
@@ -384,7 +509,7 @@ function pickerSheet(s) {
   return `${sheetHead(s.purpose === 'replace' ? 'Заменить на сегодня' : 'Добавить упражнение')}
     <ul class="rows">
       <li><button class="add" data-do="new-exercise">${icon('plus')}Новое упражнение</button></li>
-      ${list.map((e) => `<li><button class="row" data-do="choose" data-id="${esc(e.id)}"><span class="name">${esc(e.name)}<small>${e.muscles.map((m) => L.MUSCLES[m]).join(', ')}</small></span></button></li>`).join('')}
+      ${list.map((e) => `<li><button class="row" data-do="choose" data-id="${esc(e.id)}"><span class="name">${esc(e.name)}<small>${muscleNames(e.muscles)}</small></span></button></li>`).join('')}
     </ul>`;
 }
 
@@ -494,7 +619,15 @@ function selectGym(id) {
 }
 
 const actions = {
-  tab: (el) => { state.tab = el.dataset.tab; state.ordering = false; render(); },
+  tab: (el) => { state.tab = el.dataset.tab; state.weekShift = 0; state.ordering = false; render(); },
+  'history-part': (el) => { state.part = el.dataset.id; render(); },
+  week: (el) => { state.weekShift = Math.min(0, state.weekShift + Number(el.dataset.dir)); render(); },
+  'open-workout': (el) => openSheet({ kind: 'workout', id: el.dataset.id }),
+  'open-progress': (el) => {
+    const { id, gym } = el.dataset;
+    openSheet({ kind: 'progress', id, gymId: gym === undefined ? L.gymsWithRecords(state.workouts, exercise(id))[0] : gym || null });
+  },
+  'progress-gym': (el) => { Object.assign(state.sheet, { gymId: el.dataset.id || null, picked: undefined }); renderSheet(); },
   'pick-gym': (el) => { selectGym(el.dataset.id); render(); },
   'pick-day': (el) => { state.dayId = el.dataset.id; render(); },
 
@@ -792,6 +925,23 @@ sheet.addEventListener('input', (event) => {
     renderSheet();
   }
 });
+
+// График: нажать на точку или вести по нему пальцем.
+for (const type of ['pointerdown', 'pointermove']) {
+  sheet.addEventListener(type, (event) => {
+    const svg = event.target.closest?.('.chart');
+    if (!svg || (type === 'pointermove' && event.pointerType === 'touch' && !event.isPrimary)) return;
+    const { spots } = layout(state.sheet.points, svg.width.baseVal.value);
+    const index = nearest(spots, event.clientX - svg.getBoundingClientRect().left);
+    if (index === state.sheet.picked) return;
+    state.sheet.picked = index;
+    moveCursor(svg, spots[index]);
+    showPicked();
+  });
+}
+
+// Телефон повернули: график нужно нарисовать под новую ширину.
+window.addEventListener('resize', () => { if (state.sheet?.kind === 'progress') renderSheet(); });
 
 fileInput.addEventListener('change', async () => {
   const file = fileInput.files[0];

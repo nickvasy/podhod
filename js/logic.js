@@ -213,3 +213,72 @@ export function finishWorkout(workout, now) {
     items: workout.items.filter(hasRecords).map((item) => ({ ...item, sets: doneSets(item) })),
   };
 }
+
+// ---------- История: неделя и прогресс ----------
+
+/** Начало недели (понедельник, 00:00 по времени телефона). shift: на сколько недель сдвинуть. */
+export function weekStart(ms, shift = 0) {
+  const d = new Date(ms);
+  // Через setDate, а не вычитанием часов: в недели перевода часов сутки бывают по 23 и 25 часов.
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + shift * 7);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+/** Сколько тренировок за неделю нагрузило каждую мышцу. Два упражнения в один день считаются за раз. */
+export function weekMuscles(workouts, exercises, start) {
+  const end = weekStart(start, 1);
+  const byId = new Map(exercises.map((e) => [e.id, e]));
+  const total = Object.fromEntries(Object.keys(MUSCLES).map((m) => [m, 0]));
+  for (const w of workouts) {
+    if (!w.finishedAt || w.startedAt < start || w.startedAt >= end) continue;
+    const worked = new Set(w.items.filter(hasRecords)
+      .flatMap((i) => (byId.get(i.exerciseId) ?? recognize(i.name))?.muscles ?? []));
+    for (const m of worked) if (m in total) total[m] += 1;
+  }
+  return total;
+}
+
+/** Залы, где есть записи этого упражнения. Первым идёт зал самой свежей записи. */
+export function gymsWithRecords(workouts, exercise) {
+  const found = workouts
+    .filter((w) => w.finishedAt && w.items.some((i) => i.exerciseId === exercise.id && hasRecords(i)))
+    .sort((a, b) => b.startedAt - a.startedAt);
+  return [...new Set(found.map((w) => w.gymId))];
+}
+
+/**
+ * Точки графика: лучший подход каждой тренировки, от старых к новым.
+ * Что считаем (metric):
+ *   max   расчётный максимум на один раз;
+ *   added дополнительный вес: вес тела неизвестен, поэтому максимум был бы неверным;
+ *   reps  повторы, если упражнение всегда делалось без отягощения.
+ * Тренажёры считаются внутри одного зала (gymId).
+ */
+export function progress(workouts, exercise, gymId) {
+  const days = workouts
+    .filter((w) => w.finishedAt && (!exercise.perGym || w.gymId === gymId))
+    .sort((a, b) => a.startedAt - b.startedAt)
+    .map((w) => ({ date: w.startedAt, sets: w.items.filter((i) => i.exerciseId === exercise.id).flatMap(doneSets) }))
+    .filter((d) => d.sets.length);
+  const weighted = days.some((d) => d.sets.some((s) => s.weight));
+  const metric = !weighted ? 'reps' : exercise.bodyweight ? 'added' : 'max';
+  const value = (s) => (metric === 'reps' ? s.reps : metric === 'added' ? s.weight ?? 0 : oneRepMax(s.weight ?? 0, s.reps));
+  const points = days.map(({ date, sets }) => {
+    const best = sets.reduce((a, b) => (value(b) > value(a) || (value(b) === value(a) && b.reps > a.reps) ? b : a));
+    return { date, sets, best, value: Math.round(value(best) * 10) / 10 };
+  });
+  return { metric, points };
+}
+
+/** Круглые отметки для шкалы, которые целиком охватывают значения. */
+export function scaleTicks(min, max) {
+  const span = max - min || Math.max(1, Math.abs(max) * 0.1);
+  const rough = span / 3;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const step = Math.max(1, [1, 2, 5, 10].find((k) => k * power >= rough) * power);
+  const from = Math.max(0, Math.floor(min / step) * step);
+  const ticks = [];
+  for (let t = from; ticks.length < 2 || ticks[ticks.length - 1] < max; t += step) ticks.push(round2(t));
+  return ticks;
+}

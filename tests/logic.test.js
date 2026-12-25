@@ -91,5 +91,64 @@ eq('всё готово', L.nextOpenItem(nw.items, 1), -1);
 eq('без веса нельзя', L.canComplete({ weight: null, reps: 8 }, free), false);
 eq('свой вес можно', L.canComplete({ weight: null, reps: 8 }, { bodyweight: true }), true);
 
+// Неделя: понедельник–воскресенье по местному времени
+const at = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min).getTime();
+eq('понедельник для воскресенья', L.weekStart(at(2026, 12, 27, 23, 59)), at(2026, 12, 21, 0));
+eq('понедельник для понедельника', L.weekStart(at(2026, 12, 21, 0)), at(2026, 12, 21, 0));
+eq('прошлая неделя', L.weekStart(at(2026, 12, 25), -1), at(2026, 12, 14, 0));
+eq('через Новый год', L.weekStart(at(2026, 12, 30), 1), at(2027, 1, 4, 0));
+eq('перевод часов весной', L.weekStart(at(2026, 3, 23), 1), at(2026, 3, 30, 0));
+eq('перевод часов осенью', L.weekStart(at(2026, 10, 19), 1), at(2026, 10, 26, 0));
+
+const plan = [
+  { id: 'bench', muscles: ['chest'] }, { id: 'dips', muscles: ['chest'], bodyweight: true },
+  { id: 'sldl', muscles: ['hamstrings', 'glutes'] }, { id: 'hack', muscles: ['quads'], perGym: true },
+];
+const day = (startedAt, gymId, ...items) => ({
+  id: String(startedAt), dayId: 'U', gymId, startedAt, finishedAt: startedAt + 1,
+  items: items.map(([exerciseId, ...sets]) => ({ exerciseId, name: exerciseId, sets })),
+});
+const monday = at(2026, 12, 21, 0);
+const week = [
+  day(at(2026, 12, 21, 0), 'A', ['bench', done(80, 7)], ['dips', done(20, 9)]),
+  day(at(2026, 12, 27, 23, 30), 'B', ['bench', done(80, 8)], ['sldl', done(150, 9)]),
+  day(at(2026, 12, 20, 23, 59), 'A', ['hack', done(180, 9)]),
+  day(at(2026, 12, 28, 0), 'A', ['hack', done(180, 9)]),
+];
+const load = L.weekMuscles(week, plan, monday);
+eq('два упражнения в один день считаются за раз', load.chest, 2);
+eq('упражнение на две мышцы', [load.hamstrings, load.glutes], [1, 1]);
+eq('соседние недели не попали', load.quads, 0);
+eq('все мышцы на месте', Object.keys(load).length, Object.keys(L.MUSCLES).length);
+eq('незавершённая не считается', L.weekMuscles([{ ...week[0], finishedAt: null }], plan, monday).chest, 0);
+eq('неотмеченный подход не считается',
+  L.weekMuscles([day(monday, 'A', ['bench', { weight: 80, reps: 7, done: false }])], plan, monday).chest, 0);
+eq('упражнения нет в списке: узнаём по названию',
+  L.weekMuscles([{ ...week[0], items: [{ exerciseId: '?', name: 'Икры', sets: [done(80, 12)] }] }], plan, monday).calves, 1);
+
+// График
+const bench = L.progress([week[1], week[0]], plan[0], null);
+eq('порядок от старых к новым', bench.points.map((p) => p.best.reps), [7, 8]);
+eq('расчётный максимум', [bench.metric, ...bench.points.map((p) => p.value)], ['max', 98.7, 101.3]);
+eq('лучший подход из двух', L.progress([day(1, 'A', ['bench', done(80, 5), done(75, 10)])], plan[0]).points[0].best.weight, 75);
+eq('дополнительный вес', L.progress([week[0]], plan[1]).metric, 'added');
+eq('при равном весе лучше больше повторов',
+  L.progress([day(1, 'A', ['dips', done(20, 6), done(20, 9)])], plan[1]).points[0].best.reps, 9);
+const own = L.progress([day(1, 'A', ['dips', done(null, 12)])], plan[1]);
+eq('без отягощения считаем повторы', [own.metric, own.points[0].value], ['reps', 12]);
+eq('тренажёр: только выбранный зал', L.progress([...week, day(at(2026, 12, 29), 'B', ['hack', done(100, 8)])], plan[3], 'B').points.length, 1);
+eq('залы: свежий первым', L.gymsWithRecords([...week, day(at(2026, 12, 29), 'B', ['hack', done(100, 8)])], plan[3]), ['B', 'A']);
+eq('нет записей', L.progress([], plan[0]).points, []);
+
+eq('шкала', L.scaleTicks(98.7, 112), [95, 100, 105, 110, 115]);
+eq('шкала: одно значение', L.scaleTicks(20, 20).length >= 2, true);
+eq('шкала: ноль', L.scaleTicks(0, 0)[0], 0);
+eq('шкала не дробит повторы', L.scaleTicks(9, 10), [9, 10]);
+eq('шкала без дробей', L.scaleTicks(234, 240.5), [230, 235, 240, 245]);
+for (const [a, b] of [[0, 5], [15, 17.5], [26.7, 27.3], [117, 144], [234, 260], [3, 900], [234, 240.5], [66, 91]]) {
+  const t = L.scaleTicks(a, b);
+  eq(`шкала охватывает ${a}…${b}`, t[0] <= a && t[t.length - 1] >= b && t.length <= 5 && t.every(Number.isInteger), true);
+}
+
 print(`Пройдено: ${passed}, ошибок: ${failed}`);
 if (failed) throw new Error('Есть ошибки');
