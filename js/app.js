@@ -242,10 +242,35 @@ function panel(w) {
       <button class="square" data-do="item-menu" data-key="item-menu" aria-label="Действия с упражнением">${icon('more')}</button>
     </div>
     ${item.sets.length > 1 ? segmented('Подход', item.sets.map((s, i) => ({ id: String(i), name: `${i + 1}${s.done ? ` · ${L.formatSet(s)}` : ''}` })), String(index), 'open-set') : ''}
+    ${hintLine(w, item, index, ex)}
     ${state.keypad ? keypad(set, ex) : steppers(w, set, ex)}
     ${set.done
       ? `<div class="pair"><button class="secondary" data-do="undo-set">Снять отметку</button><button class="secondary" data-do="next-item">Дальше</button></div>`
       : `<button class="primary" data-do="complete" data-key="complete" ${L.canComplete(set, ex) ? '' : 'disabled'}>Готово</button>`}`;
+}
+
+// Подсказка: одна строка, её можно скрыть на сегодня. Числа она сама не меняет.
+function hintText(tip) {
+  const kg = (n) => `<b>${L.formatNumber(n)} кг</b>`;
+  const reps = (n) => count(n, 'повтор', 'повтора', 'повторов');
+  const keep = tip.weight ? `Оставь ${kg(tip.weight)}, цель ${reps(tip.reps)}` : `Цель ${reps(tip.reps)}`;
+  return {
+    raise: () => `Пора прибавить, попробуй ${kg(tip.weight)}`,
+    settle: () => `После прибавки это нормально. ${keep}`,
+    repeat: () => keep,
+    lighter: () => `Рост остановился. Попробуй ${kg(tip.weight)} на ${tip.from}–${tip.to} повторов до отказа`,
+    record: () => `Оставь ${kg(tip.weight)}, до отказа. ${reps(tip.reps)} это новый максимум`,
+    back: () => `Максимум вырос. Вернись к ${kg(tip.weight)}`,
+    sets: () => `Рост остановился. Попробуй второй подход${tip.weight ? ` или ${kg(tip.weight)}` : ''}`,
+  }[tip.kind]();
+}
+
+function hintLine(w, item, index, ex) {
+  // Во втором подходе и после «Готово» совет о рабочем весе уже не нужен.
+  if (item.hintOff || state.keypad || index > 0 || item.sets[index].done) return '';
+  const tip = L.hint(state.workouts, ex, w.gymId);
+  return tip ? `<div class="tip"><p>${hintText(tip)}</p>
+    <button class="square" data-do="hide-hint" aria-label="Скрыть подсказку на сегодня">${icon('close')}</button></div>` : '';
 }
 
 const weightText = (set, ex) => (set.weight == null ? (ex.bodyweight ? 'свой' : '—') : L.formatNumber(set.weight));
@@ -696,6 +721,8 @@ const actions = {
   },
   'undo-set': () => { state.keypad = null; changeWorkout((w) => { selection(w).set.done = false; }); },
   'next-item': () => { state.keypad = null; changeWorkout(goToNext); showCurrentRow(); },
+
+  'hide-hint': () => changeWorkout((w) => { selection(w).item.hintOff = true; }),
 
   'item-menu': () => openSheet({ kind: 'menu' }),
   'add-set': () => {

@@ -150,5 +150,53 @@ for (const [a, b] of [[0, 5], [15, 17.5], [26.7, 27.3], [117, 144], [234, 260], 
   eq(`шкала охватывает ${a}…${b}`, t[0] <= a && t[t.length - 1] >= b && t.length <= 5 && t.every(Number.isInteger), true);
 }
 
+// Подсказки. Каждая пара [вес, повторы] это одна тренировка, от старых к новым.
+const curl = { id: 'c', name: 'Бицепс', muscles: ['biceps'], perGym: true, repMin: 6, repMax: 8, step: 2.5 };
+const pull = { ...curl, id: 'p', perGym: false, bodyweight: true };
+const story = (ex, results, gym = 'A') => results.map(([weight, reps, second], i) =>
+  day(i + 1, gym, [ex.id, done(weight, reps), ...(second ? [done(weight, second)] : [])]));
+const tip = (ex, ...results) => L.hint(story(ex, results), ex, 'A');
+const kind = (ex, ...results) => tip(ex, ...results)?.kind ?? null;
+
+eq('подсказка: первый раз', tip(curl), null);
+eq('подсказка: верх диапазона', tip(curl, [30, 8]), { kind: 'raise', weight: 32.5, reps: 8 });
+eq('подсказка: выше диапазона', tip(curl, [30, 11]), { kind: 'raise', weight: 32.5, reps: 11 });
+eq('подсказка: внутри диапазона', tip(curl, [30, 6]), { kind: 'repeat', weight: 30, reps: 7 });
+eq('подсказка: 5 после прибавки', tip(curl, [30, 8], [32.5, 5]), { kind: 'settle', weight: 32.5, reps: 6 });
+eq('подсказка: 5 без прибавки', tip(curl, [30, 6], [30, 5]), { kind: 'repeat', weight: 30, reps: 6 });
+eq('подсказка: 3 раза без роста ещё не застой', kind(curl, [30, 7], [30, 7], [30, 7], [30, 6]), 'repeat');
+const stuck = [[30, 7], [30, 7], [30, 6], [30, 7], [30, 7]];
+eq('застой: вес меньше, повторов больше', tip(curl, ...stuck), { kind: 'lighter', weight: 27.5, from: 10, to: 12 });
+eq('застой: с 8 повторов тоже 27,5', tip(curl, [30, 8], [32.5, 5], [32.5, 5], [30, 7], [30, 7]).weight, 27.5);
+eq('застой: лёгкий вес, верх диапазона не повод прибавлять', tip(curl, ...stuck, [27.5, 10]), { kind: 'record', weight: 27.5, reps: 11 });
+eq('рекорд в подсказке действительно рекорд', [L.oneRepMax(27.5, 11) > 37, L.oneRepMax(27.5, 10) > 37], [true, false]);
+eq('ровно прежний максимум ещё не рекорд', tip(curl, [40, 6], [40, 6], [40, 6], [40, 6], [40, 6], [36, 8]).reps, 11);
+eq('максимум вырос: возвращаемся', tip(curl, ...stuck, [27.5, 10], [27.5, 12]), { kind: 'back', weight: 30 });
+eq('пока не вернулся, напоминаем', kind(curl, ...stuck, [27.5, 12], [27.5, 11]), 'back');
+eq('вернулся: обычная работа', tip(curl, ...stuck, [27.5, 12], [30, 7]), { kind: 'repeat', weight: 30, reps: 8 });
+eq('совет не послушал, но вырос', tip(curl, ...stuck, [30, 8]), { kind: 'raise', weight: 32.5, reps: 8 });
+const light4 = [[27.5, 10], [27.5, 10], [27.5, 9], [27.5, 10]];
+eq('ещё 3 без роста: пока лёгкий вес', kind(curl, ...stuck, ...light4.slice(0, 3)), 'record');
+eq('ещё 4 без роста: второй подход', tip(curl, ...stuck, ...light4), { kind: 'sets', weight: null });
+eq('второй подход уже есть', kind(curl, ...stuck, ...light4.slice(0, 3), [27.5, 7, 6]), 'repeat');
+eq('верх диапазона без попыток прибавить: не застой', kind(curl, [30, 8], [30, 8], [30, 8], [30, 8], [30, 8]), 'raise');
+eq('большой вес: снижение по расчёту, а не на один шаг',
+  tip({ ...curl, step: 5 }, [180, 7], [180, 7], [180, 7], [180, 7], [180, 7]).weight, 160);
+eq('вес не по сетке: шаги от него', tip(curl, [48.75, 7], [48.75, 7], [48.75, 7], [48.75, 7], [48.75, 7]).weight, 43.75);
+eq('малый вес: сразу второй подход', kind({ ...curl, repMin: 15, repMax: 20 }, [7, 16], [7, 16], [7, 16], [7, 16], [7, 16]), 'sets');
+eq('тренажёр: чужой зал не подсказывает', L.hint(story(curl, [[30, 8]], 'B'), curl, 'A'), null);
+eq('тренажёр: застой считается в своём зале',
+  L.hint([...story(curl, stuck.slice(0, 3)), ...story(curl, stuck.slice(3), 'B')], curl, 'A').kind, 'repeat');
+eq('тренажёр: свой шаг в зале', L.hint(story(curl, [[30, 8]]), { ...curl, stepByGym: { A: 5 } }, 'A').weight, 35);
+eq('свой вес: добавить отягощение', tip(pull, [null, 8]), { kind: 'raise', weight: 2.5, reps: 8 });
+eq('свой вес: ещё повтор', tip(pull, [null, 6]), { kind: 'repeat', weight: null, reps: 7 });
+eq('свой вес: застой', tip(pull, [null, 7], [null, 7], [null, 6], [null, 7], [null, 7]), { kind: 'sets', weight: 2.5 });
+eq('свой вес: застой при двух подходах', tip(pull, [null, 7], [null, 7], [null, 6], [null, 7], [null, 7, 6]), { kind: 'raise', weight: 2.5, reps: 7 });
+eq('с отягощением: застой', tip(pull, [15, 7], [15, 7], [15, 7], [15, 7], [15, 7]), { kind: 'sets', weight: null });
+eq('с отягощением: больше вес это рост', kind(pull, [15, 8], [15, 8], [15, 8], [17.5, 5], [17.5, 6], [17.5, 6]), 'repeat');
+eq('незавершённая тренировка не влияет', L.hint(story(curl, [[30, 8]]).map((x) => ({ ...x, finishedAt: null })), curl, 'A'), null);
+eq('скрытая подсказка не остаётся в истории',
+  'hintOff' in L.finishWorkout({ items: [{ exerciseId: 'c', hintOff: true, sets: [done(30, 8)] }] }, 1).items[0], false);
+
 print(`Пройдено: ${passed}, ошибок: ${failed}`);
 if (failed) throw new Error('Есть ошибки');

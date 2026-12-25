@@ -210,7 +210,7 @@ export function finishWorkout(workout, now) {
   return {
     ...rest,
     finishedAt: now,
-    items: workout.items.filter(hasRecords).map((item) => ({ ...item, sets: doneSets(item) })),
+    items: workout.items.filter(hasRecords).map(({ hintOff, ...item }) => ({ ...item, sets: doneSets(item) })),
   };
 }
 
@@ -281,4 +281,83 @@ export function scaleTicks(min, max) {
   const ticks = [];
   for (let t = from; ticks.length < 2 || ticks[ticks.length - 1] < max; t += step) ticks.push(round2(t));
   return ticks;
+}
+
+// ---------- Подсказки ----------
+
+export const STALL = 4;  // столько тренировок подряд без роста считаем застоем
+
+/**
+ * Проходит историю упражнения и определяет, на каком оно этапе:
+ *   normal  обычная работа;
+ *   light   застой: вес пониже, повторов побольше;
+ *   sets    и это не помогло: нужен второй подход.
+ * Рост: расчётный максимум выше всех прежних. Для своего веса максимум посчитать нельзя,
+ * поэтому там рост, это результат, которого раньше не было ни по весу, ни по повторам.
+ */
+function trainingPhase(points, exercise) {
+  const byMax = !exercise.bodyweight && points.some((p) => p.best.weight);
+  const max = (set) => oneRepMax(set.weight ?? 0, set.reps);
+  const covers = (a, b) => (a.weight ?? 0) >= (b.weight ?? 0) && a.reps >= b.reps;
+  let phase = 'normal', stall = 0, best = null, stuckAt = null, returnTo = null, heavier = false;
+  points.forEach(({ best: set }, i) => {
+    const grew = i === 0 || (byMax ? max(set) > max(best) : !points.slice(0, i).some((p) => covers(p.best, set)));
+    if (returnTo != null && set.weight >= returnTo) returnTo = null;
+    if (grew) {
+      if (phase === 'light' && set.weight < stuckAt) returnTo = stuckAt;
+      best = set; phase = 'normal'; stall = 0; heavier = false;
+      return;
+    }
+    stall += 1;
+    if ((set.weight ?? 0) > (best.weight ?? 0)) heavier = true;
+    if (stall < STALL) return;
+    if (phase === 'normal') {
+      // Верх диапазона взят, а больший вес ещё не пробовали: это не застой, пора прибавлять.
+      if (set.reps >= exercise.repMax && !heavier) return;
+      phase = 'light'; stuckAt = set.weight; returnTo = null; stall = 0;
+    } else phase = 'sets';
+  });
+  return { phase, byMax, stuckAt, returnTo, bestMax: byMax ? max(best) : null };
+}
+
+/**
+ * Подсказка к упражнению по прошлым тренировкам или null, если сказать нечего.
+ * Только советует: числа в тренировке человек меняет сам.
+ *   raise   верх диапазона взят, пора на вес weight
+ *   settle  меньше диапазона сразу после прибавки: это нормально, цель reps
+ *   repeat  тот же вес, цель reps
+ *   lighter застой: вес weight на from–to повторов
+ *   record  лёгкий вес уже идёт: с reps повторов начинается новый максимум
+ *   back    максимум вырос, можно вернуться к weight
+ *   sets    второй подход (для своего веса ещё и небольшое отягощение weight)
+ */
+export function hint(workouts, exercise, gymId) {
+  const { points } = progress(workouts, exercise, gymId);
+  if (!points.length) return null;
+  const { best: last, sets } = points[points.length - 1];
+  const before = points[points.length - 2]?.best;
+  const step = weightStep(exercise, gymId);
+  const { phase, byMax, stuckAt, returnTo, bestMax } = trainingPhase(points, exercise);
+
+  if (returnTo != null) return { kind: 'back', weight: returnTo };
+
+  if (phase === 'light' && byMax) {
+    if (last.weight < stuckAt) {
+      return { kind: 'record', weight: last.weight, reps: Math.floor(30 * (bestMax / last.weight - 1) + 1e-9) + 1 };
+    }
+    const from = exercise.repMax + 2, to = exercise.repMax + 4;
+    const target = bestMax / (1 + (from + to) / 2 / 30);
+    const weight = round2(last.weight - Math.max(1, Math.round((last.weight - target) / step)) * step);
+    // На малых весах один шаг уже слишком большой: 7 кг минус 2,5 это минус треть.
+    if (weight >= last.weight * 0.8) return { kind: 'lighter', weight, from, to };
+  }
+  if (phase !== 'normal') {
+    const add = exercise.bodyweight && !last.weight ? step : null;
+    if (sets.length < 2) return { kind: 'sets', weight: add };
+    if (add) return { kind: 'raise', weight: add, reps: last.reps };
+  }
+
+  if (last.reps >= exercise.repMax) return { kind: 'raise', weight: round2((last.weight ?? 0) + step), reps: last.reps };
+  const raised = before && (last.weight ?? 0) > (before.weight ?? 0);
+  return { kind: raised && last.reps < exercise.repMin ? 'settle' : 'repeat', weight: last.weight, reps: last.reps + 1 };
 }
