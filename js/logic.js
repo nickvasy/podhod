@@ -1,0 +1,215 @@
+// Логика приложения: только расчёты, без экрана и без базы данных.
+// Поэтому её легко проверять автотестами (см. tests/logic.test.js).
+
+export const MUSCLES = {
+  chest: 'Грудь',
+  frontDelts: 'Передние дельты',
+  sideDelts: 'Средние дельты',
+  rearDelts: 'Задние дельты',
+  traps: 'Трапеции',
+  lats: 'Широчайшие',
+  midBack: 'Середина спины',
+  lowerBack: 'Поясница',
+  biceps: 'Бицепс',
+  triceps: 'Трицепс',
+  forearms: 'Предплечья',
+  neck: 'Шея',
+  abs: 'Пресс',
+  glutes: 'Ягодицы',
+  quads: 'Квадрицепс',
+  hamstrings: 'Бицепс бедра',
+  adductors: 'Приводящие',
+  calves: 'Икры',
+};
+
+// Словарь: по каким словам в названии узнаём мышцу.
+// Порядок важен: сверху более точные варианты («бицепс бедра» раньше «бицепс»).
+// machine: вес зависит от зала. bodyweight: можно делать без отягощения.
+const DICTIONARY = [
+  [/ше[яию]|neck/, { muscles: ['neck'] }],
+  [/приводящ|сведени\S* (ног|бед)|adduct/, { muscles: ['adductors'], machine: true }],
+  [/отводящ|(отведени|разведени)\S* (ног|бед)|abduct/, { muscles: ['glutes'], machine: true }],
+  [/икр|голен|на носки|calf|calves/, { muscles: ['calves'], machine: true }],
+  [/бицепс\S* бедр|сгибани\S* ног|leg curl|нордическ/, { muscles: ['hamstrings'], machine: true }],
+  [/разгибани\S* ног|leg extension/, { muscles: ['quads'], machine: true }],
+  [/sldl|rdl|мертв\S* тяг|румынск|на прямых ногах/, { muscles: ['hamstrings', 'glutes'] }],
+  [/гиперэкстенз|поясниц|разгибани\S* спин|back extension/, { muscles: ['lowerBack'], bodyweight: true }],
+  [/ягодичн|ягодиц|hip thrust/, { muscles: ['glutes'] }],
+  [/гакк|hack|жим\S* ног|leg press/, { muscles: ['quads'], machine: true }],
+  [/присед|присяд|выпад|болгарск|squat|lunge/, { muscles: ['quads'] }],
+  [/скручивани|пресс|планк|подъ[её]м\S* ног|crunch|\babs\b/, { muscles: ['abs'], machine: true }],
+  [/задн\S* дельт|обратн\S* (бабочк|разведени|разводк)|face ?pull|тяг\S* к лицу|rear delt/, { muscles: ['rearDelts'], machine: true }],
+  [/мах|средн\S* дельт|(отведени|разведени)\S* (рук )?в сторон|lateral/, { muscles: ['sideDelts'] }],
+  [/шраг|трапец|shrug/, { muscles: ['traps'] }],
+  [/молот|предплеч|hammer|запяст/, { muscles: ['forearms'] }],
+  [/узк\S* хват\S* .*жим|жим\S* .*узк\S* хват|французск|трицепс|разгибани\S* рук|pushdown|triceps/, { muscles: ['triceps'], machine: true }],
+  [/брусь|dips?\b/, { muscles: ['chest'], bodyweight: true }],
+  [/отжимани/, { muscles: ['chest'], bodyweight: true }],
+  [/подтягивани|pull.?ups?|chin.?ups?/, { muscles: ['lats'], bodyweight: true }],
+  [/вертикальн\S* тяг|тяг\S* (верхн|сверху|вертикальн)|пуловер|широчайш|pull ?down/, { muscles: ['lats'], machine: true }],
+  [/тяг\S* (т|t)[- ]?(гриф|bar)|t[- ]?bar|горизонтальн\S* тяг|тяг\S* (нижн|горизонтальн|к пояс)/, { muscles: ['midBack'], machine: true }],
+  [/тяг\S* .*в наклон|\brow\b/, { muscles: ['midBack'] }],
+  [/станов\S* тяг|deadlift/, { muscles: ['lowerBack', 'glutes'] }],
+  [/бицепс|сгибани\S* рук|скотт|curl|biceps/, { muscles: ['biceps'], machine: true }],
+  [/жим\S* (стоя|сидя|над голов|вверх|арнольд)|армейск|overhead press|передн\S* дельт/, { muscles: ['frontDelts'] }],
+  [/бабочк|сведени\S*|кроссовер|pec ?deck|fly/, { muscles: ['chest'], machine: true }],
+  [/жим\S* (лежа|на наклонн|на груд|гантел|штанг)|разводк|груд|bench/, { muscles: ['chest'] }],
+];
+
+/** По названию упражнения определяет мышцы. Если не узнали, возвращает null. */
+export function recognize(name) {
+  const text = String(name || '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+  for (const [pattern, info] of DICTIONARY) {
+    if (pattern.test(text)) {
+      return { muscles: [...info.muscles], perGym: !!info.machine, bodyweight: !!info.bodyweight };
+    }
+  }
+  return null;
+}
+
+// ---------- Числа ----------
+
+const round2 = (n) => Math.round(n * 100) / 100;
+
+/** «48,75» или «48.75» → 48.75. Пустое или непонятное → null. */
+export function parseNumber(text) {
+  const clean = String(text ?? '').trim().replace(',', '.');
+  if (!/^\d+(\.\d*)?$|^\.\d+$/.test(clean)) return null;
+  return round2(Number(clean));
+}
+
+export const formatNumber = (n) => String(round2(n)).replace('.', ',');
+
+export function formatSet(set) {
+  if (set.weight == null) return `свой × ${set.reps}`;
+  return `${formatNumber(set.weight)} × ${set.reps}`;
+}
+
+export const formatSets = (sets) => sets.map(formatSet).join(', ');
+
+/** Нажатие «−» или «+» у веса. У упражнений со своим весом ниже нуля идёт «свой вес» (null). */
+export function stepWeight(weight, direction, step, bodyweight) {
+  if (weight == null) return direction > 0 ? step : null;
+  const next = round2(weight + direction * step);
+  if (next <= 0) return bodyweight ? null : 0;
+  return next;
+}
+
+export function stepReps(reps, direction, repMin) {
+  if (reps == null) return repMin;
+  return Math.min(999, Math.max(1, reps + direction));
+}
+
+/** Шаг веса: у тренажёров может быть свой в каждом зале. */
+export function weightStep(exercise, gymId) {
+  const own = exercise.perGym && exercise.stepByGym ? exercise.stepByGym[gymId] : null;
+  return own || exercise.step || 2.5;
+}
+
+// ---------- Сравнение с прошлым разом ----------
+
+/** Расчётный максимум на один повтор, формула Эпли. */
+export const oneRepMax = (weight, reps) => (reps === 1 ? weight : weight * (1 + reps / 30));
+
+/** Подход лучше прошлого? */
+export function isBetter(current, previous, bodyweight) {
+  if (!current || !previous || !current.reps || !previous.reps) return false;
+  const a = current.weight ?? 0;
+  const b = previous.weight ?? 0;
+  if (a >= b && current.reps >= previous.reps) return a > b || current.reps > previous.reps;
+  // Больше вес, но меньше повторов (или наоборот). Для своего веса честно сравнить
+  // нельзя: приложение не знает вес тела.
+  if (bodyweight || !a || !b) return false;
+  return oneRepMax(a, current.reps) > oneRepMax(b, previous.reps);
+}
+
+const doneSets = (item) => item.sets.filter((s) => s.done);
+
+/**
+ * Прошлый результат упражнения.
+ * Тренажёр: сначала ищем в этом же зале. Если там ещё не было, берём другой зал
+ * и ставим пометку otherGym. Свободный вес: просто последний раз.
+ */
+export function previousResult(workouts, exercise, gymId) {
+  const found = workouts
+    .filter((w) => w.finishedAt)
+    .sort((a, b) => b.startedAt - a.startedAt)
+    .map((w) => {
+      const item = w.items.find((i) => i.exerciseId === exercise.id && doneSets(i).length);
+      return item && { sets: doneSets(item), gymId: w.gymId, date: w.startedAt, otherGym: false };
+    })
+    .filter(Boolean);
+  if (!found.length) return null;
+  if (!exercise.perGym) return found[0];
+  const here = found.find((r) => r.gymId === gymId);
+  return here || { ...found[0], otherGym: true };
+}
+
+// ---------- Тренировка ----------
+
+export function newId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Какой день следующий по очереди. */
+export function nextDay(days, workouts) {
+  if (!days.length) return null;
+  const last = workouts.filter((w) => w.finishedAt).sort((a, b) => b.startedAt - a.startedAt)[0];
+  const index = last ? days.findIndex((d) => d.id === last.dayId) : -1;
+  return days[(index + 1) % days.length];
+}
+
+/** Новый подход, заполненный прошлыми числами. */
+export function draftSet(previous, index) {
+  const source = previous && (previous.sets[index] || previous.sets[previous.sets.length - 1]);
+  return { weight: source ? source.weight : null, reps: source ? source.reps : null, done: false };
+}
+
+export function newItem(exercise, workouts, gymId) {
+  const previous = previousResult(workouts, exercise, gymId);
+  return { exerciseId: exercise.id, name: exercise.name, sets: [draftSet(previous, 0)] };
+}
+
+export function newWorkout({ id, day, gymId, exercises, workouts, now }) {
+  const byId = new Map(exercises.map((e) => [e.id, e]));
+  return {
+    id,
+    dayId: day.id,
+    dayName: day.name,
+    gymId,
+    startedAt: now,
+    finishedAt: null,
+    current: 0,
+    currentSet: 0,
+    items: day.exerciseIds.filter((x) => byId.has(x)).map((x) => newItem(byId.get(x), workouts, gymId)),
+  };
+}
+
+export const isItemDone = (item) => item.sets.length > 0 && item.sets.every((s) => s.done);
+export const hasRecords = (item) => item.sets.some((s) => s.done);
+
+/** Следующее невыполненное упражнение после текущего, по кругу. −1, если всё готово. */
+export function nextOpenItem(items, from) {
+  for (let i = 1; i <= items.length; i++) {
+    const index = (from + i) % items.length;
+    if (!isItemDone(items[index])) return index;
+  }
+  return -1;
+}
+
+export function canComplete(set, exercise) {
+  if (!set.reps) return false;
+  return set.weight != null || !!exercise.bodyweight;
+}
+
+/** Завершение: в историю попадают только отмеченные подходы. */
+export function finishWorkout(workout, now) {
+  const { current, currentSet, ...rest } = workout;
+  return {
+    ...rest,
+    finishedAt: now,
+    items: workout.items.filter(hasRecords).map((item) => ({ ...item, sets: doneSets(item) })),
+  };
+}

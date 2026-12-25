@@ -1,0 +1,4 @@
+.DS_Store
+# Копии данных никогда не публикуем
+podhod-*.json
+my-data.json
